@@ -122,14 +122,14 @@ async function checkPlayers(browser, fixture, mobile) {
     const voice = row('voice-recording').locator('.aura-audio-player');
     assert.equal(await voice.locator('.ap-label').count(), 0);
     assert.equal(await voice.locator('.ap-cursor').count(), 0);
-    assert.equal(await voice.locator('.ap-more').isVisible(), false, 'Voice actions button must be hidden');
+    assert.equal(await voice.locator('.ap-more, .ap-menu').count(), 0, 'Voice must not include an actions menu');
     assert.equal(await music.locator('.ap-more').isVisible(), true, 'Audio file actions must remain available');
     assert.equal(await music.locator('.vp-bar').count(), 0);
     assert.equal(await music.locator('.ap-timeline').count(), 1);
     assert.equal(await music.locator('.ap-message-meta .msg-time').count(), 1);
     const size = await music.evaluate(el => ({ width: el.offsetWidth, height: el.offsetHeight }));
-    assert.ok(size && Math.abs(size.width - (mobile ? 241.5 : 269.1)) <= 1 && size.height <= 115,
-      `Track card must be 20% wider and retain its compact height: ${JSON.stringify(size)}`);
+    assert.ok(size && Math.abs(size.width - (mobile ? 241.5 : 269.1)) <= 1 && size.height <= 140,
+      `Track card must retain its requested width and compact height: ${JSON.stringify(size)}`);
     const musicId = await music.getAttribute('id');
     const voiceId = await voice.getAttribute('id');
     await page.waitForFunction(id => _vpAudios[id]?.duration > 11, musicId);
@@ -137,6 +137,31 @@ async function checkPlayers(browser, fixture, mobile) {
     assert.match(await music.locator('.vp-dur').textContent(), /0:12/);
     const mp3Id = await row('music-mp3').locator('.aura-audio-player').getAttribute('id');
     await page.waitForFunction(id => Number.isFinite(_vpAudios[id]?.duration) && _vpAudios[id].duration > 0, mp3Id);
+    await page.waitForFunction(() => [...document.querySelectorAll('.msg-row')].every(row =>
+      !row.getAnimations().some(animation => animation.playState === 'running')));
+    const layout = async player => player.evaluate(card => {
+      const box = element => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width };
+      };
+      const find = selector => box(card.querySelector(selector));
+      return { card: box(card), play: find('.vp-play'), timeline: find('.vp-waveform, .ap-timeline'),
+        footer: find('.ap-footer'), times: find('.ap-times'), meta: find('.ap-message-meta'),
+        cover: card.querySelector('.ap-cover') ? find('.ap-cover') : null };
+    });
+    const voiceLayout = await layout(voice);
+    assert.ok(voiceLayout.play.width >= 38 && voiceLayout.play.right <= voiceLayout.timeline.left,
+      `Voice needs a large play button beside its waveform: ${JSON.stringify(voiceLayout)}`);
+    assert.ok(Math.abs(voiceLayout.footer.left - voiceLayout.timeline.left) <= 1 &&
+      voiceLayout.footer.top >= voiceLayout.timeline.bottom - 1 && voiceLayout.footer.bottom <= voiceLayout.card.bottom,
+      `Voice time, speed and message details must sit below the waveform: ${JSON.stringify(voiceLayout)}`);
+    const trackLayout = await layout(music);
+    assert.ok(trackLayout.play.width >= 38 && trackLayout.cover.width >= 30 &&
+      trackLayout.play.right <= trackLayout.timeline.left,
+      `Track needs a larger cover and play button beside the slider: ${JSON.stringify(trackLayout)}`);
+    assert.ok(Math.abs(trackLayout.times.left - trackLayout.timeline.left) <= 1 &&
+      trackLayout.times.top >= trackLayout.timeline.bottom - 1 && trackLayout.meta.top >= trackLayout.times.bottom - 1,
+      `Track times must sit under its slider, with message details below: ${JSON.stringify(trackLayout)}`);
 
     await music.locator('.vp-play').click();
     await page.waitForFunction(id => _vpAudios[id] && !_vpAudios[id].paused && _vpAudios[id].currentTime > 0.05, musicId);
@@ -194,6 +219,22 @@ async function checkPlayers(browser, fixture, mobile) {
         return { left: box.left, right: box.right, width: box.width, viewport: innerWidth };
       }));
       assert.ok(bounds.every(box => box.left >= 0 && box.right <= box.viewport + 1 && Math.abs(box.width - 241.5) <= 1), `Player must fit mobile viewport: ${JSON.stringify(bounds)}`);
+      await page.setViewportSize({ width: 320, height: 740 });
+      const narrowBounds = await page.locator('.aura-audio-player').evaluateAll(players => players.map(player => {
+        const box = player.getBoundingClientRect();
+        const controls = [...player.querySelectorAll('.vp-play, .vp-waveform, .ap-timeline, .ap-times, .ap-speed, .ap-message-meta')]
+          .filter(control => control.getClientRects().length)
+          .map(control => {
+            const rect = control.getBoundingClientRect();
+            return { left: rect.left, right: rect.right };
+          });
+        return { left: box.left, right: box.right, viewport: innerWidth, controls };
+      }));
+      assert.ok(narrowBounds.every(box => box.left >= 0 && box.right <= box.viewport + 1 &&
+        box.controls.every(control => control.left >= box.left && control.right <= box.right + 1)),
+        `Players and controls must also fit a narrow phone: ${JSON.stringify(narrowBounds)}`);
+      await page.screenshot({ path: path.join(outputDir, 'audio-mobile-narrow.png'), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
     }
     await voice.locator('.vp-play').click();
     await page.waitForFunction(id => !_vpAudios[id].paused, voiceId);

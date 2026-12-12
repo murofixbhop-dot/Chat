@@ -110,7 +110,7 @@ function buildAudioPlayer(msg, url) {
   download.rel = 'noopener';
   download.append(_apIcon('download'), _apElement('span', '', 'Скачать'));
   menu.append(download);
-  header.append(more, menu);
+  if (!voice) header.append(more, menu);
 
   const main = _apElement('div', 'ap-main');
   const play = _apElement('button', 'vp-play');
@@ -121,7 +121,7 @@ function buildAudioPlayer(msg, url) {
   const body = _apElement('div', 'vp-body');
   const waveform = _apElement('div', voice ? 'vp-waveform' : 'ap-timeline');
   waveform.setAttribute('aria-hidden', 'false');
-  const bars = Array.from({ length: voice ? 30 : 0 }, (_, i) => {
+  const bars = Array.from({ length: voice ? 44 : 0 }, (_, i) => {
     const bar = _apElement('span', 'vp-bar');
     const height = 18 + Math.abs(Math.sin(i * .52) * Math.cos(i * .19)) * 78;
     bar.style.height = height.toFixed(1) + '%';
@@ -165,7 +165,9 @@ function buildAudioPlayer(msg, url) {
   const error = _apElement('div', 'ap-error');
   error.setAttribute('role', 'status');
   error.hidden = true;
-  card.append(header, main, footer, error);
+  body.append(footer);
+  if (!voice) card.append(header);
+  card.append(main, error);
 
   const state = { card, source, play, waveform, bars, seek, pos, duration, speed, error, more, menu,
     pending: false, pendingSeek: null, token: 0, raf: null, seen: false, disposed: false, waveformStarted: false, abort: null };
