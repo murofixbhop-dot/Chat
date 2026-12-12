@@ -744,11 +744,19 @@
     return '';
   };
 
+  const setHtmlIfChanged = (node, value) => {
+    if (node.innerHTML === value) return;
+    // Compare the browser's serialized HTML, e.g. <br/> becomes <br>.
+    const template = document.createElement('template');
+    template.innerHTML = value;
+    if (node.innerHTML !== template.innerHTML) node.innerHTML = value;
+  };
+
   const setContent = (selector, key, mode = 'text') => {
     document.querySelectorAll(selector).forEach((node) => {
       const value = getDynamicValue(key, readCurrent(node, mode), mode);
       if (mode === 'html') {
-        if (node.innerHTML !== value) node.innerHTML = value;
+        setHtmlIfChanged(node, value);
       } else if (mode === 'placeholder') {
         if (node.getAttribute('placeholder') !== value) node.setAttribute('placeholder', value);
       } else if (mode === 'title') {
@@ -1171,7 +1179,8 @@
     const raw = get(getInstallModeKey('Steps'), get('install.defaultSteps'));
     const steps = raw.split('|').filter(Boolean);
     if (!steps.length) return;
-    stepsBox.innerHTML = steps.map((step, index) => `<div><strong>${index + 1}.</strong> ${step}</div>`).join('');
+    const html = steps.map((step, index) => `<div><strong>${index + 1}.</strong> ${step}</div>`).join('');
+    setHtmlIfChanged(stepsBox, html);
   };
 
   const updateAppLinks = () => {
@@ -1232,10 +1241,13 @@
     const btn = document.getElementById('loginBtn');
     const regText = document.getElementById('registerLinkText');
     const forgot = document.getElementById('forgotLink');
-    if (sub) sub.textContent = get(isRegister ? 'app.registerSub' : 'app.loginSub', sub.textContent, 'text');
-    if (btn) btn.innerHTML = get(isRegister ? 'app.registerButton' : 'app.loginButton', btn.innerHTML, 'html');
-    if (regText) regText.textContent = get(isRegister ? 'app.loginLink' : 'app.register', regText.textContent, 'text');
-    if (forgot) forgot.innerHTML = get('app.forgot', forgot.innerHTML, 'html');
+    const setIfChanged = (node, property, value) => {
+      if (node[property] !== value) node[property] = value;
+    };
+    if (sub) setIfChanged(sub, 'textContent', get(isRegister ? 'app.registerSub' : 'app.loginSub', sub.textContent, 'text'));
+    if (btn && !btn.disabled) setHtmlIfChanged(btn, get(isRegister ? 'app.registerButton' : 'app.loginButton', btn.innerHTML, 'html'));
+    if (regText) setIfChanged(regText, 'textContent', get(isRegister ? 'app.loginLink' : 'app.register', regText.textContent, 'text'));
+    if (forgot) setHtmlIfChanged(forgot, get('app.forgot', forgot.innerHTML, 'html'));
   };
 
   const applyTargets = () => {

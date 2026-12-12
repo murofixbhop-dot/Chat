@@ -453,13 +453,15 @@ const _avatarPending = new Map();
 try {
   const cached = JSON.parse(localStorage.getItem('aura_avatars') || '{}');
   const cachedN = JSON.parse(localStorage.getItem('aura_nicknames') || '{}');
-  userAvatars   = cached  || {};
-  userNicknames = cachedN || {};
+  userAvatars   = cached && typeof cached === 'object' && !Array.isArray(cached) ? cached : {};
+  userNicknames = cachedN && typeof cachedN === 'object' && !Array.isArray(cachedN) ? cachedN : {};
 } catch(e) { userAvatars = {}; userNicknames = {}; }
 Object.keys(userAvatars).forEach(u => {
   const v = userAvatars[u];
   if (typeof v === 'string' && v.startsWith('/api/dl/')) {
-    userAvatars[u] = '/api/dl?f=' + encodeURIComponent(decodeURIComponent(v.slice('/api/dl/'.length)));
+    try {
+      userAvatars[u] = '/api/dl?f=' + encodeURIComponent(decodeURIComponent(v.slice('/api/dl/'.length)));
+    } catch { delete userAvatars[u]; }
   }
 });
 
@@ -472,7 +474,9 @@ function _saveAvatarCache() {
 
 function _setAvatar(username, avatarUrl, nickname) {
   if (typeof avatarUrl === 'string' && avatarUrl.startsWith('/api/dl/')) {
-    avatarUrl = '/api/dl?f=' + encodeURIComponent(decodeURIComponent(avatarUrl.slice('/api/dl/'.length)));
+    try {
+      avatarUrl = '/api/dl?f=' + encodeURIComponent(decodeURIComponent(avatarUrl.slice('/api/dl/'.length)));
+    } catch { avatarUrl = null; }
   }
   let changed = false;
   if (avatarUrl !== undefined && userAvatars[username] !== avatarUrl) {
@@ -642,10 +646,7 @@ async function doLogin() {
     return;
   }
   if (!password || (_isRegisterMode && password.length < 8)) {
-    errEl.textContent = _isRegisterMode ? 'Password must be at least 8 characters' : 'Password required';
-    $('loginPassInput').focus();
-    return;
-    errEl.textContent = 'Пароль должен быть не менее 8 символов';
+    errEl.textContent = _isRegisterMode ? 'Пароль должен быть не менее 8 символов' : 'Введите пароль';
     $('loginPassInput').focus();
     return;
   }
@@ -656,6 +657,7 @@ async function doLogin() {
   }
 
   const btn = $('loginBtn');
+  if (btn.disabled) return;
   btn.disabled = true;
   btn.innerHTML = '<i class="ti ti-loader" style="animation:spin 1s linear infinite"></i>';
 
@@ -682,7 +684,7 @@ async function doLogin() {
       if (emailWrap) emailWrap.style.display = 'none';
       const subText = $('loginSubText');
       if (subText) subText.textContent = 'Введите имя и пароль';
-      const registerLink = $('registerLink');
+      const registerLink = $('registerLinkText');
       if (registerLink) registerLink.textContent = 'Регистрация';
       const forgotLink = $('forgotLink');
       if (forgotLink) forgotLink.style.display = '';
@@ -698,7 +700,7 @@ async function doLogin() {
     errEl.textContent = 'Нет соединения с сервером';
   } finally {
     btn.disabled = false;
-    if (!_isRegisterMode) btn.innerHTML = 'Войти <i class="ti ti-arrow-right"></i>';
+    btn.innerHTML = _isRegisterMode ? 'Зарегистрироваться <i class="ti ti-user-plus"></i>' : 'Войти <i class="ti ti-arrow-right"></i>';
   }
 }
 
@@ -713,6 +715,7 @@ function togglePassVisibility() {
 let _isRegisterMode = false;
 
 function toggleRegisterMode() {
+  if ($('loginBtn').disabled) return;
   _isRegisterMode = !_isRegisterMode;
   const emailWrap  = $('loginEmailWrap');
   const subText    = $('loginSubText');
