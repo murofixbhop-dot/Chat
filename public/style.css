@@ -947,6 +947,31 @@ option { background: var(--surface2); color: var(--text); }
 .msg-bubble .cvp-wrap {
   max-width: 100%;
 }
+/* Fullscreen must override the inline dimensions used by chat previews. */
+.cvp-wrap:is(:fullscreen, :-webkit-full-screen) {
+  position: fixed;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0;
+  min-height: 0;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #000;
+}
+.cvp-wrap:is(:fullscreen, :-webkit-full-screen) video {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: contain !important;
+  object-position: center;
+}
 .cvp-big-play {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;

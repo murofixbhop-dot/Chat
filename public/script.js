@@ -73,7 +73,10 @@ function buildCustomVideoPlayer(src) {
   volWrap.appendChild(muteBtn); volWrap.appendChild(volSlider);
 
   const fsBtn = document.createElement('button');
-  fsBtn.className = 'cvp-btn';
+  fsBtn.className = 'cvp-btn cvp-fullscreen-btn';
+  fsBtn.type = 'button';
+  fsBtn.setAttribute('aria-label', 'На весь экран');
+  fsBtn.title = 'На весь экран';
   fsBtn.innerHTML = `<i class="ti ti-arrows-maximize"></i>`;
 
   ctrl.append(playBtn, timeEl, spacer, speedBtn, volWrap, fsBtn);
@@ -170,19 +173,41 @@ function buildCustomVideoPlayer(src) {
     speedBtn.textContent = speeds[speedIdx] + 'Г—';
   });
 
-  fsBtn.addEventListener('click', e => {
-    e.stopPropagation();
-    if (!document.fullscreenElement) {
-      (wrap.requestFullscreen || wrap.webkitRequestFullscreen || wrap.mozRequestFullScreen)?.call(wrap);
-    } else {
-      (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
-    }
-  });
-  document.addEventListener('fullscreenchange', () => {
-    fsBtn.innerHTML = document.fullscreenElement
+  const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement;
+  const syncFullscreen = () => {
+    const active = fullscreenElement();
+    const isFullscreen = active === wrap || active === vid || !!vid.webkitDisplayingFullscreen;
+    fsBtn.innerHTML = isFullscreen
       ? `<i class="ti ti-arrows-minimize"></i>`
       : `<i class="ti ti-arrows-maximize"></i>`;
+    fsBtn.title = isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран';
+    fsBtn.setAttribute('aria-label', fsBtn.title);
+    showCtrls();
+  };
+  fsBtn.addEventListener('click', async e => {
+    e.stopPropagation();
+    try {
+      if (vid.webkitDisplayingFullscreen && vid.webkitExitFullscreen) {
+        vid.webkitExitFullscreen();
+      } else if (fullscreenElement()) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen;
+        if (exit) await exit.call(document);
+      } else {
+        const enter = wrap.requestFullscreen || wrap.webkitRequestFullscreen || wrap.mozRequestFullScreen;
+        if (enter) await enter.call(wrap);
+        else if (vid.webkitEnterFullscreen) vid.webkitEnterFullscreen();
+        else throw new Error('Fullscreen is unavailable');
+      }
+    } catch {
+      if (typeof toast === 'function') toast('Не удалось открыть полноэкранный режим', 'error');
+    } finally {
+      syncFullscreen();
+    }
   });
+  wrap.addEventListener('fullscreenchange', syncFullscreen);
+  wrap.addEventListener('webkitfullscreenchange', syncFullscreen);
+  vid.addEventListener('webkitbeginfullscreen', syncFullscreen);
+  vid.addEventListener('webkitendfullscreen', syncFullscreen);
 
   return wrap;
 }
