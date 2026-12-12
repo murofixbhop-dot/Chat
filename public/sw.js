@@ -1,6 +1,6 @@
-// Aura Messenger — Service Worker v39
+// Aura Messenger — Service Worker v40
 // Network-first for app shell files, cache-first for icons/static.
-const CACHE = 'aura-v39';
+const CACHE = 'aura-v40';
 const NETWORK_FIRST = [
   '/',
   '/index.html',

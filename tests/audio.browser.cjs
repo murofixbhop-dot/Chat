@@ -94,6 +94,7 @@ async function addSamples(page) {
     addMessage({ ...common, user: 'audio_friend', id: 'legacy-voice', type: 'audio', url: '/test-audio.wav', fileName: 'voice.ogg' });
     addMessage({ ...common, id: 'voice-named-file', type: 'file', voice: false, url: '/test-audio.wav', fileName: 'voice.wav' });
     addMessage({ ...common, id: 'safe-title', type: 'audio', url: '/test-audio.wav', fileName: '<img src=x onerror=window.audioTitleInjected=1>.wav' });
+    addMessage({ ...common, user: 'audio_friend', id: 'incoming-text', type: 'text', text: 'Обычное входящее сообщение' });
   });
 }
 
@@ -201,18 +202,72 @@ async function checkPlayers(browser, fixture, mobile) {
     await music.locator('.ap-more').click();
 
     const paletteColors = [];
-    for (const palette of ['violet', 'cyan', 'rose']) {
-      await page.evaluate(pal => applyPalette(pal), palette);
-      paletteColors.push(await music.evaluate(el => getComputedStyle(el).backgroundImage));
+    for (const theme of ['dark', 'light']) {
+      const neutralStyles = [];
+      for (const palette of ['violet', 'cyan', 'rose']) {
+        await page.evaluate(({ theme, palette }) => { selectTheme(theme); applyPalette(palette); }, { theme, palette });
+        if (theme === 'dark') paletteColors.push(await music.evaluate(el => getComputedStyle(el).backgroundImage));
+        const incoming = await page.evaluate(() => {
+          const text = getComputedStyle(document.querySelector('.msg-row[data-id="incoming-text"] .msg-bubble'));
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 1;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          const contrast = (foreground, background) => {
+            const luminance = color => {
+              ctx.clearRect(0, 0, 1, 1);
+              ctx.fillStyle = background;
+              ctx.fillRect(0, 0, 1, 1);
+              ctx.fillStyle = color;
+              ctx.fillRect(0, 0, 1, 1);
+              const linear = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(channel => {
+                const srgb = channel / 255;
+                return srgb <= .04045 ? srgb / 12.92 : ((srgb + .055) / 1.055) ** 2.4;
+              });
+              return linear[0] * .2126 + linear[1] * .7152 + linear[2] * .0722;
+            };
+            const a = luminance(foreground), b = luminance(background);
+            return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+          };
+          const cards = ['music-mp3', 'legacy-voice'].map(id => {
+            const card = document.querySelector(`.msg-row[data-id="${id}"] .aura-audio-player`);
+            const style = getComputedStyle(card);
+            const play = getComputedStyle(card.querySelector('.vp-play'));
+            const elapsed = getComputedStyle(card.querySelector('.vp-pos'));
+            const progress = getComputedStyle(card.querySelector('.ap-cursor, .vp-bar'));
+            return { id, background: style.backgroundColor, image: style.backgroundImage, color: style.color,
+              shadow: style.boxShadow, foregroundContrast: contrast(style.color, style.backgroundColor),
+              elapsedContrast: contrast(elapsed.color, style.backgroundColor),
+              playContrast: contrast(play.color, play.backgroundColor),
+              progressContrast: contrast(progress.backgroundColor, style.backgroundColor) };
+          });
+          return { textBackground: text.backgroundColor, textColor: text.color, cards };
+        });
+        for (const card of incoming.cards) {
+          assert.equal(card.image, 'none', `Incoming ${card.id} must not use a palette gradient (${theme}/${palette})`);
+          assert.equal(card.background, incoming.textBackground, `Incoming ${card.id} must match the text bubble background`);
+          assert.equal(card.color, incoming.textColor, `Incoming ${card.id} must match the text bubble foreground`);
+          assert.ok(card.foregroundContrast >= 4.5 && card.elapsedContrast >= 3 && card.playContrast >= 4.5 && card.progressContrast >= 1.5,
+            `Incoming controls must remain readable in ${theme}/${palette}: ${JSON.stringify(card)}`);
+        }
+        neutralStyles.push(incoming.cards);
+      }
+      assert.deepEqual(neutralStyles[1], neutralStyles[0], `Incoming players must keep neutral colors across palettes in ${theme}`);
+      assert.deepEqual(neutralStyles[2], neutralStyles[0], `Incoming players must keep neutral colors across palettes in ${theme}`);
     }
-    assert.equal(new Set(paletteColors).size, 3, 'Cards must follow every selected accent palette');
+    assert.equal(new Set(paletteColors).size, 3, 'Outgoing cards must follow every selected accent palette');
     await page.evaluate(() => { applyPalette('violet'); selectTheme('dark'); });
     await music.scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outputDir, mobile ? 'audio-mobile-dark.png' : 'audio-desktop-dark.png'), fullPage: true });
     await music.screenshot({ path: path.join(outputDir, mobile ? 'audio-track-mobile.png' : 'audio-track-desktop.png') });
     await voice.screenshot({ path: path.join(outputDir, mobile ? 'audio-voice-mobile.png' : 'audio-voice-desktop.png') });
+    for (const [id, kind] of [['music-mp3', 'track'], ['legacy-voice', 'voice']]) {
+      await row(id).locator('.aura-audio-player').screenshot({ path: path.join(outputDir, `audio-incoming-${kind}-${mobile ? 'mobile' : 'desktop'}-dark.png`) });
+    }
     await page.evaluate(() => { applyPalette('cyan'); selectTheme('light'); });
     await page.screenshot({ path: path.join(outputDir, mobile ? 'audio-mobile-light.png' : 'audio-desktop-light.png'), fullPage: true });
+    for (const [id, kind] of [['music-mp3', 'track'], ['legacy-voice', 'voice']]) {
+      await row(id).locator('.aura-audio-player').screenshot({ path: path.join(outputDir, `audio-incoming-${kind}-${mobile ? 'mobile' : 'desktop'}-light.png`) });
+    }
     if (mobile) {
       const bounds = await page.locator('.aura-audio-player').evaluateAll(players => players.map(player => {
         const box = player.getBoundingClientRect();
