@@ -1,6 +1,6 @@
 /* Compact audio cards follow the selected Aura palette. */
 .msg-bubble:has(.aura-audio-player) {
-  width: 195px;
+  width: 224.25px;
   max-width: 100%;
   padding: 0;
   background: transparent;
@@ -101,7 +101,7 @@
 .aura-audio-player.is-loading .vp-play { animation: ap-loading 1s ease-in-out infinite; }
 @keyframes ap-loading { 50% { opacity: .65; } }
 @media (max-width: 600px) {
-  .msg-bubble:has(.aura-audio-player) { width: 175px; max-width: 100%; }
+  .msg-bubble:has(.aura-audio-player) { width: 201.25px; max-width: 100%; }
   .aura-audio-player { padding: 9px 9px 7px; border-radius: 16px; }
   .ap-header { gap: 6px; margin-bottom: 9px; }
   .ap-cover { width: 25px; height: 25px; flex-basis: 25px; }
