@@ -2917,7 +2917,7 @@ app.use(attachUser);
 // Gzip-мидлварь ОТКЛЮЧЁН: ломал отдачу index.html (пустое тело). Сайт быстр и без сжатия (Tailscale CDN).
 
 // ── Кэш-заголовки для статики: шрифты/иконки/JS/CSS — 7 дней, HTML — без кэша ──
-const CACHEABLE_STATIC = /^(\/vendor\/|\/icons\/|\/feature-icons\/|\/script\.js|\/style\.css|\/i18n\.js|\/boot\.js|\/landing\.js|\/landing\.css|\/critical-icons\.css|\/favicon\.svg|\/aura-logo\.svg|\/manifest\.json)/;
+const CACHEABLE_STATIC = /^(\/vendor\/|\/icons\/|\/feature-icons\/|\/audio-player\.(js|css)|\/script\.js|\/style\.css|\/i18n\.js|\/boot\.js|\/landing\.js|\/landing\.css|\/critical-icons\.css|\/favicon\.svg|\/aura-logo\.svg|\/manifest\.json)/;
 app.use(express.static('public', {
   setHeaders: (res, filePath) => {
     const rel = filePath.replace(/\\/g, '/').split('/public/').pop();
@@ -8415,6 +8415,7 @@ io.on('connection', (socket) => {
       type: String(mediaData.type || 'file').slice(0, 32),
       url: cleanMediaUrl,
       fileName: String(mediaData.fileName || '').slice(0, 180),
+      voice: typeof mediaData.voice === 'boolean' ? mediaData.voice : undefined,
       time: new Date().toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit', timeZone:'Europe/Moscow' }),
       date: new Date().toLocaleDateString('ru-RU', { day:'numeric', month:'long', timeZone:'Europe/Moscow' }),
       ts:   Date.now(),

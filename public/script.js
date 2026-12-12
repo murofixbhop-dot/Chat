@@ -1464,6 +1464,7 @@ function gotoPrivate(friend) {
 
 function gotoRoom(room) {
   if (currentRoom === room) return;
+  stopAudioPlayers();
   currentRoom = room;
   // Запоминаем последний чат
   try { localStorage.setItem('aura_last_room', room); } catch(e) {}
@@ -1788,7 +1789,7 @@ function addMessage(msg) {
     const rNick = esc(userNicknames?.[rt.user] || rt.user || '?');
     const rText = rt.text
       ? esc(plainMsgText(rt.text).slice(0, 80))
-      : (rt.type === 'audio' ? '🎤 Голосовое'
+      : ((rt.type === 'audio' || rt.type === 'voice') ? (isVoiceMessage(rt) ? '🎤 Голосовое' : '♫ Аудиофайл')
         : rt.type === 'video_circle' ? '📹 Видео'
         : '📎 Вложение');
     const rtId = String(rt.id || '').replace(/'/g, '');
@@ -1844,16 +1845,9 @@ function addMessage(msg) {
       </div>
       <span class="vc-dur" id="${vid_id}_dur"></span>
     </div>`;
-  } else if (msg.type === 'audio') {
-    const u = fileUrl(msg.url);
-    const pid = 'vp_' + (msg.id || Math.random().toString(36).slice(2));
-    inner += `<div class="voice-player" id="${pid}">
-      <button class="vp-play" onclick="vpToggle('${pid}','${u}')"><i class="ti ti-player-play"></i></button>
-      <div class="vp-body">
-        <div class="vp-waveform" onclick="vpSeek(event,'${pid}','${u}')">${Array.from({length:30},(_,i)=>`<div class="vp-bar" style="height:${8+Math.round(Math.sin(i*.7+1)*8+Math.random()*8)}px"></div>`).join('')}</div>
-        <div class="vp-meta"><span class="vp-pos">0:00</span><span class="vp-dur">вЂ”</span></div>
-      </div>
-    </div>`;
+  } else if (msg.type === 'audio' || msg.type === 'voice' || (msg.type === 'file' && _detectFileCat(msg.fileName || '', '') === 'audio')) {
+    inner += '<div class="msg-audio-slot"></div>';
+    if (msg.text) inner += `<div class="msg-text">${renderMsgText(msg.text)}</div>`;
   } else if (msg.type === 'file') {
     const u = fileUrl(msg.url);
     const fname = esc(msg.fileName || 'Файл');
@@ -1894,15 +1888,17 @@ function addMessage(msg) {
   inner += `<div class="msg-meta"><span class="msg-time">${msg.time}</span>${editedHtml}${statusHtml}</div>`;
   bub.innerHTML = inner;
 
-  // Convert any legacy <audio> elements to custom voice player
-  bub.querySelectorAll('audio').forEach(a => {
-    const pid = 'vpl_' + Math.random().toString(36).slice(2,9);
-    const url = a.src || a.getAttribute('src') || '';
-    if (!url) return;
-    const vp = document.createElement('div');
-    vp.className = 'voice-player'; vp.id = pid;
-    vp.innerHTML = `<button class="vp-play" onclick="vpToggle('${pid}','${url}')"><i class="ti ti-player-play"></i></button><div class="vp-body"><div class="vp-waveform" onclick="vpSeek(event,'${pid}','${url}')">${Array.from({length:30},(_,i)=>'<div class="vp-bar" style="height:'+(8+Math.round(Math.sin(i*.7+1)*8+Math.random()*8))+'px"></div>').join('')}</div><div class="vp-meta"><span class="vp-pos">0:00</span><span class="vp-dur">вЂ”</span></div></div>`;
-    a.replaceWith(vp);
+  const audioSlot = bub.querySelector('.msg-audio-slot');
+  if (audioSlot) {
+    const player = buildAudioPlayer(msg, fileUrl(msg.url));
+    audioSlot.replaceWith(player);
+    if (isVoiceMessage(msg)) player.querySelector('.ap-message-meta').appendChild(bub.querySelector('.msg-meta'));
+  }
+
+  // Keep older messages with embedded audio compatible with the same controls.
+  bub.querySelectorAll('audio').forEach(audio => {
+    const url = audio.getAttribute('src') || '';
+    if (url) audio.replaceWith(buildAudioPlayer({ ...msg, type: 'voice' }, fileUrl(url)));
   });
 
   // в”Ђв”Ђ РџСЂР°РІР°СЏ РєРЅРѕРїРєР° вЂ” РєРѕРЅС‚РµРєСЃС‚РЅРѕРµ РјРµРЅСЋ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
@@ -1915,7 +1911,7 @@ function addMessage(msg) {
   // ── Зажатие левой кнопки мыши — начало выделения (desktop) ───
   let _mholdTimer = null;
   bub.addEventListener('mousedown', e => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.target.closest('.aura-audio-player')) return;
     _mholdTimer = setTimeout(() => {
       _mholdTimer = null;
       // Зажатие левой кнопки — начинаем/добавляем к выделению (тихо, без меню)
@@ -1940,6 +1936,7 @@ function addMessage(msg) {
   // ── Touch: long-press (mobile) + swipe-right → ответить ──────
   let _lpt = null, _tx0 = 0, _ty0 = 0, _didSwipe = false;
   bub.addEventListener('touchstart', e => {
+    if (e.target.closest('.aura-audio-player')) return;
     _tx0 = e.touches[0].clientX; _ty0 = e.touches[0].clientY; _didSwipe = false;
     _lpt = setTimeout(() => {
       if (!_didSwipe) {
@@ -1952,6 +1949,7 @@ function addMessage(msg) {
     }, 500);
   }, { passive: true });
   bub.addEventListener('touchmove', e => {
+    if (e.target.closest('.aura-audio-player')) return;
     const dx = e.touches[0].clientX - _tx0;
     const dy = Math.abs(e.touches[0].clientY - _ty0);
     if (dx > 55 && dy < 40 && !_didSwipe && !_selectMode) {
@@ -1978,7 +1976,7 @@ function addMessage(msg) {
   }
   if (!_historyLoading && msg.user !== currentUser && document.visibilityState !== 'visible') {
     const nick = userNicknames[msg.user] || msg.user;
-    const txt  = msg.type === 'text' ? plainMsgText(msg.text) : (msg.type === 'audio' ? 'Голосовое сообщение' : 'Медиафайл');
+    const txt  = msg.type === 'text' ? plainMsgText(msg.text) : ((msg.type === 'audio' || msg.type === 'voice') ? (isVoiceMessage(msg) ? 'Голосовое сообщение' : (msg.fileName || 'Аудиофайл')) : 'Медиафайл');
     showPushNotification(nick, txt, 'msg-' + msg.user);
   }
 }
@@ -2288,7 +2286,7 @@ async function forwardSelectedMsgs() {
       sent++;
     } else if (['image','video','audio','file','video_circle','voice'].includes(type)) {
       socket.emit('media-message', {
-        mediaData: { type, url: msg.url, fileName: msg.fileName, text: msg.text || '', forwarded: true, fwdFrom: originalUser },
+        mediaData: { type, voice: isVoiceMessage(msg), url: msg.url, fileName: msg.fileName, text: msg.text || '', forwarded: true, fwdFrom: originalUser },
         room: targetRoom
       });
       sent++;
@@ -2344,7 +2342,7 @@ function handleSend() {
 
   if (text) {
     const replySnap = _replyMsg
-      ? { id: _replyMsg.id, user: _replyMsg.user, text: _replyMsg.text?.slice(0,100), type: _replyMsg.type }
+      ? { id: _replyMsg.id, user: _replyMsg.user, text: _replyMsg.text?.slice(0,100), type: _replyMsg.type, voice: isVoiceMessage(_replyMsg), fileName: _replyMsg.fileName }
       : undefined;
     cancelReply();
     socket.emit('message', { text, room: currentRoom, replyTo: replySnap });
@@ -2470,7 +2468,7 @@ async function sendFiles() {
       const d = await r.json();
       if (d.success) {
         socket.emit('media-message', {
-          mediaData: { type: d.type, url: d.url, fileName: d.name, text: '' },
+          mediaData: { type: d.type, voice: false, url: d.url, fileName: d.name, text: '' },
           room: currentRoom
         });
       } else toast(`Ошибка загрузки: ${f.name}`, 'error');
@@ -2707,7 +2705,7 @@ async function uploadVoice(blob, ext) {
     const d = await r.json();
     if (d.success) {
       socket.emit('media-message', {
-        mediaData: { type: 'audio', url: d.url, fileName: d.name, text: '' },
+        mediaData: { type: 'audio', voice: true, url: d.url, fileName: d.name, text: '' },
         room: currentRoom
       });
     } else toast('Ошибка загрузки голосового', 'error');
@@ -2870,7 +2868,7 @@ function startReply(msg) {
   const nick = userNicknames?.[msg.user] || msg.user;
   const prev = msg.text
     ? plainMsgText(msg.text).slice(0, 60)
-    : (msg.type === 'audio' ? '🎤 Голосовое' : msg.type === 'video_circle' ? '📹 Видео' : '📎 Вложение');
+    : ((msg.type === 'audio' || msg.type === 'voice') ? (isVoiceMessage(msg) ? '🎤 Голосовое' : '♫ Аудиофайл') : msg.type === 'video_circle' ? '📹 Видео' : '📎 Вложение');
   bar.innerHTML = `
     <i class="ti ti-arrow-back-up" style="color:var(--accent);font-size:15px;flex-shrink:0"></i>
     <div style="flex:1;min-width:0;overflow:hidden">
@@ -5745,12 +5743,16 @@ async function loadAudioDevices() {
 function saveSoundSettings() {
   localStorage.setItem('aura_mic', $('micSel').value);
   localStorage.setItem('aura_spk', $('spkSel').value);
+  Object.values(_vpAudios).forEach(audio => {
+    if (audio.setSinkId) audio.setSinkId($('spkSel').value).catch(() => {});
+  });
 }
 
 function setVolume(v) {
   $('volLabel').textContent = v + '%';
   localStorage.setItem('aura_vol', v);
   document.querySelectorAll('audio, video').forEach(el => { el.volume = v / 100; });
+  Object.values(_vpAudios).forEach(audio => { audio.volume = Math.max(0, Math.min(1, Number(v) / 100)); });
 }
 
 async function testMic() {
@@ -8784,6 +8786,7 @@ function endCall(notifyPeers = true) {
   _cleanup();
 }
 function doLogout() {
+  stopAudioPlayers();
   // Очищаем сессию и возвращаем на экран входа
   localStorage.removeItem('aura_user');
   localStorage.removeItem('aura_pass');
@@ -9282,125 +9285,8 @@ function vcShowDuration(id) {
 // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
 // VOICE PLAYER  ← КРАСОТА + УДОБСТВО
 // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
-const _vpAudios = {}; // pid -> Audio element
+// Audio playback lives in audio-player.js.
 
-function _vpGetOrCreate(pid, url) {
-  if (!_vpAudios[pid]) {
-    const a = new Audio(url);
-    a.preload = 'auto'; // preload fully for instant playback
-    a.volume  = (parseInt(localStorage.getItem('aura_vol') || '100')) / 100;
-    const spk = localStorage.getItem('aura_spk');
-    if (spk && spk !== 'default' && a.setSinkId) a.setSinkId(spk).catch(() => {});
-    // Use rAF instead of timeupdate for smooth waveform scrubbing
-    let _vpRaf = null;
-    const _vpTick = () => {
-      if (!a.paused) _vpUpdate(pid, a);
-      _vpRaf = requestAnimationFrame(_vpTick);
-    };
-    a.addEventListener('play',  () => { cancelAnimationFrame(_vpRaf); _vpRaf = requestAnimationFrame(_vpTick); });
-    a.addEventListener('pause', () => { cancelAnimationFrame(_vpRaf); _vpUpdate(pid, a); });
-    a.addEventListener('ended', () => { cancelAnimationFrame(_vpRaf); _vpReset(pid, a); });
-    a.addEventListener('seeked', () => _vpUpdate(pid, a));
-    a.addEventListener('loadedmetadata', () => {
-      const c = document.getElementById(pid);
-      if (c) {
-        const dur = c.querySelector('.vp-dur');
-        if (dur && isFinite(a.duration)) {
-          const m = Math.floor(a.duration/60), s = Math.round(a.duration%60);
-          dur.textContent = `${m}:${s.toString().padStart(2,'0')}`;
-        }
-      }
-    });
-    _vpAudios[pid] = a;
-  }
-  return _vpAudios[pid];
-}
-
-function vpToggle(pid, url) {
-  const a = _vpGetOrCreate(pid, url);
-  const c = document.getElementById(pid);
-  const btn = c?.querySelector('.vp-play i');
-  // Pause all other players
-  Object.entries(_vpAudios).forEach(([id, au]) => {
-    if (id !== pid && !au.paused) {
-      au.pause();
-      const ob = document.querySelector(`#${id} .vp-play i`);
-      if (ob) ob.className = 'ti ti-player-play';
-    }
-  });
-  if (a.paused) {
-    // Ensure audio is loaded before play
-    if (a.readyState < 3) {
-      a.load();
-      a.addEventListener('canplay', () => {
-        a.play().catch(() => {});
-        if (btn) btn.className = 'ti ti-player-pause';
-      }, { once: true });
-    } else {
-      a.play().catch(() => {});
-      if (btn) btn.className = 'ti ti-player-pause';
-    }
-  } else {
-    a.pause();
-    if (btn) btn.className = 'ti ti-player-play';
-  }
-}
-
-function vpSeek(e, pid, url) {
-  const a = _vpGetOrCreate(pid, url);
-  if (!isFinite(a.duration)) return;
-  const wf = e.currentTarget;
-  const pct = (e.clientX - wf.getBoundingClientRect().left) / wf.offsetWidth;
-  a.currentTime = pct * a.duration;
-  _vpUpdate(pid, a);
-}
-
-let _vpLastUpdate = 0;
-function _vpUpdate(pid, a) {
-  // Throttle: max 30fps
-  const now = performance.now();
-  if (now - _vpLastUpdate < 33) return;
-  _vpLastUpdate = now;
-
-  const c = document.getElementById(pid);
-  if (!c) return;
-  const dur = a.duration;
-  if (!dur || !isFinite(dur)) return;
-  const pct = a.currentTime / dur;
-  const bars = c.querySelectorAll('.vp-bar');
-  const playedCount = Math.floor(pct * bars.length);
-  // Use index comparison instead of classList.toggle for speed
-  bars.forEach((b, i) => {
-    const shouldPlay = i < playedCount;
-    if (shouldPlay !== b._played) {
-      b._played = shouldPlay;
-      b.style.background = shouldPlay
-        ? (c.closest('.msg-row.own') ? 'rgba(255,255,255,.95)' : 'var(--accent)')
-        : '';
-    }
-  });
-  const pos = c.querySelector('.vp-pos');
-  if (pos) {
-    const m = Math.floor(a.currentTime/60), s = Math.floor(a.currentTime%60);
-    const txt = `${m}:${s.toString().padStart(2,'0')}`;
-    if (pos.textContent !== txt) pos.textContent = txt;
-  }
-}
-
-function _vpReset(pid, a) {
-  a.currentTime = 0;
-  const c = document.getElementById(pid);
-  if (!c) return;
-  c.querySelectorAll('.vp-bar').forEach(b => { b._played = false; b.style.background = ''; });
-  const btn = c.querySelector('.vp-play i');
-  if (btn) btn.className = 'ti ti-player-play';
-  const pos = c.querySelector('.vp-pos');
-  if (pos) pos.textContent = '0:00';
-}
-
-
-// KEYBOARD SHORTCUTS  ← УДОБСТВО
-// в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
 function setupKeyboardShortcuts() {
   document.addEventListener('keydown', e => {
     const meta = e.metaKey || e.ctrlKey;

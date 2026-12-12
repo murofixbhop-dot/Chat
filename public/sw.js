@@ -1,6 +1,6 @@
-// Aura Messenger — Service Worker v33
+// Aura Messenger — Service Worker v34
 // Network-first for app shell files, cache-first for icons/static.
-const CACHE = 'aura-v33';
+const CACHE = 'aura-v34';
 const NETWORK_FIRST = [
   '/',
   '/index.html',
@@ -12,6 +12,8 @@ const NETWORK_FIRST = [
   '/critical-icons.css',
   '/style.css',
   '/script.js',
+  '/audio-player.js',
+  '/audio-player.css',
   '/manifest.json'
 ];
 
