@@ -99,12 +99,11 @@ async function sbReadJson(fileName) {
       timeout: 15000,
       validateStatus: s => s < 500,
     });
-    if (r.status === 404 || r.status === 400) return null;
+    if (r.status === 404) return null;
     if (r.status >= 400) throw new Error(`[SB] ReadJson ${r.status}`);
     return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
   } catch(e) {
-    if (e.response?.status === 404 || e.response?.status === 400) return null;
-    if (e.message.includes('404') || e.message.includes('400')) return null;
+    if (e.response?.status === 404) return null;
     throw e;
   }
 }
@@ -255,23 +254,24 @@ async function r2Delete(fileName) {
 }
 
 // Self-hosted файловый сервер (ваш ПК / VPS через туннель)
-// SELF_URL   = публичный URL туннеля (захардкожен — работает сразу без .env)
+// SELF_URL = явный адрес туннеля; встроенный адрес используется только без других провайдеров.
 // SELF_TOKEN = токен доступа (из config.json файлового сервера)
-// Старый env/fallback с доменом aura-files больше не используется — машина переименована в aura
-let SELF_URL   = (process.env.SELF_URL && !process.env.SELF_URL.includes('aura-files') ? process.env.SELF_URL : 'https://aura.tail212157.ts.net:8443').trim().replace(/\/+$/, '');
+// Явная конфигурация имеет приоритет; пустой SELF_URL отключает SELF.
+const hasExplicitSelf = Object.prototype.hasOwnProperty.call(process.env, 'SELF_URL');
+let SELF_URL = (hasExplicitSelf ? process.env.SELF_URL : (USE_SB || USE_R2 || USE_B2) ? '' : 'https://aura.tail212157.ts.net:8443').trim().replace(/\/+$/, '');
 const SELF_TOKEN = process.env.SELF_TOKEN || '24bba6fa12fcfd6021c74bd501cbe9b3528e8ff03a84c3dba5350d958f051f19';
 const USE_SELF   = !!(SELF_URL && SELF_TOKEN);
 
 // Use the original hostname for TLS/SNI, and route each retry to a distinct edge.
 const defaultSelfEdges = ['185.40.234.37', '185.40.234.172', '185.40.234.210'];
-const selfEndpoint = new URL(SELF_URL);
+const selfEndpoint = SELF_URL ? new URL(SELF_URL) : null;
 const configuredSelfEdges = process.env.SELF_FALLBACK_IPS;
 const SELF_FALLBACK_IPS = configuredSelfEdges !== undefined
   ? configuredSelfEdges.split(',').map(ip => ip.trim()).filter(Boolean)
-  : selfEndpoint.hostname.endsWith('.ts.net') ? defaultSelfEdges : [];
-const selfAxios = require('./server/self-client').createSelfClient({
+  : selfEndpoint?.hostname.endsWith('.ts.net') ? defaultSelfEdges : [];
+const selfAxios = USE_SELF ? require('./server/self-client').createSelfClient({
   axios, http, https, dns, url: SELF_URL, fallbackIPs: SELF_FALLBACK_IPS
-});
+}) : null;
 
 async function selfUpload(fileName, buffer, contentType) {
   await selfAxios('put', fileName, {
@@ -300,7 +300,6 @@ async function selfReadJson(fileName) {
     return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
   } catch(e) {
     if (e.response?.status === 404) return null;
-    if (String(e.message).includes('404')) return null;
     throw e;
   }
 }
@@ -2641,166 +2640,158 @@ async function sendVerifyEmail(to, code) {
   console.log(`📧 [Dev] Код подтверждения для ${to}: [ ${code} ]`);
 }
 
-async function loadUsers() {
-  try {
-    if (USE_SELF) {
-      const data = await selfReadJson(USERS_FILE);
-      if (data && typeof data === 'object') {
-        users = new Map(Object.entries(data));
-        usersLoaded = true; storageOnline = true;
-        console.log(`👥 Загружено ${users.size} пользователей`);
-      } else {
-        // Файла нет (404), но хранилище отвечает — состояние консистентное
-        usersLoaded = true; storageOnline = true;
-        console.log('📁 users.json не найден — начинаем пустыми');
-      }
-      return;
-    }
-    if (USE_SB) {
-      const data = await sbReadJson(USERS_FILE);
-      if (data && typeof data === 'object') {
-        users = new Map(Object.entries(data));
-        usersLoaded = true; storageOnline = true;
-        console.log(`👥 Загружено ${users.size} пользователей`);
-      } else {
-        usersLoaded = true; storageOnline = true;
-        console.log('📁 users.json не найден — начинаем пустыми');
-      }
-      return;
-    }
-    if (!b2Auth) await reAuthB2();
-    const { bucketName } = b2GetBucketForFile(USERS_FILE);
-    const text = await b2S3Download(bucketName, USERS_FILE);
-    const data = JSON.parse(text);
-    if (data && typeof data === 'object') {
-      users = new Map(Object.entries(data));
-      usersLoaded = true; storageOnline = true;
-      console.log(`👥 Загружено ${users.size} пользователей`);
-    }
-  } catch (err) {
-    const is404 = err?.response?.status === 404 || String(err?.message || '').includes('404');
-    if (is404) {
-      usersLoaded = true; storageOnline = true;
-      console.log('📁 users.json не найден — начинаем пустыми');
-    } else {
-      usersLoaded = false; storageOnline = false;
-      console.log(`📁 users.json недоступен (${err.message || err.code || err}) — ждём восстановления хранилища`);
-    }
-  }
-}
-
-async function saveUsers() {
-  // Защита: пока первичная загрузка из хранилища не удалась — НЕ пишем,
-  // чтобы не затереть хранилище пустыми данными (боты + 0 юзеров).
-  // Изменения копятся в памяти и будут слиты после восстановления связи.
-  if (!usersLoaded) {
-    storageDirty = true;
-    return;
-  }
-  try {
-    const usersObj = Object.fromEntries(users);
-    const jsonBuffer = Buffer.from(JSON.stringify(usersObj, null, 2), 'utf-8');
-    if (USE_SELF) {
-      await selfUpload(USERS_FILE, jsonBuffer, 'application/json');
-    } else if (USE_SB) {
-      await sbUpload(USERS_FILE, jsonBuffer, 'application/json');
-    } else {
-      await storageUpload(USERS_FILE, jsonBuffer, 'application/json');
-    }
-    storageOnline = true;
-    storageDirty = false;
-    console.log('💾 Пользователи сохранены');
-  } catch (err) {
-    storageOnline = false;
-    storageDirty = true;
-    console.error('💾 Ошибка сохранения пользователей (хранилище недоступно?):', err.message);
-    // Повторной записью после восстановления займётся storageWatchdog
-  }
-}
-
-// ========== АВТОВОССТАНОВЛЕНИЕ ХРАНИЛИЩА (watchdog) ==========
-// storageOnline  — хранилище сейчас отвечает
-// storageDirty   — есть изменения в памяти, ещё не записанные в хранилище
-// usersLoaded    — пользователи успешно прочитаны из хранилища (защита от перезаписи пустотой)
+// ========== USERS PERSISTENCE ==========
+let usersLoadPromise = null;
+let usersSavePromise = null;
+let usersRetryTimer = null;
 let storageOnline = false;
-let storageDirty  = false;
-let usersLoaded   = false;
+let storageDirty = false;
+let usersLoaded = false;
 let storageDownSince = 0;
+let storageWatchdogPromise = null;
+let storageReconnectPromise = null;
+const pendingRegistrations = new Set();
 
-// Лёгкая проверка доступности хранилища (одна попытка, короткий таймаут)
-async function storageHealthCheck() {
-  if (USE_SELF) {
-    await selfAxios('get', USERS_FILE, { cfg: { headers: { 'Authorization': `Bearer ${SELF_TOKEN}` }, timeout: 8000, responseType: 'text' } });
-    return;
-  }
-  if (USE_SB) {
-    await sbReadJson(USERS_FILE);
-    return;
-  }
-  if (USE_R2) {
-    const d = await r2Download(USERS_FILE);
-    await axios.head(d.url, { timeout: 8000 });
-    return;
-  }
-  if (USE_B2) {
-    if (!b2Auth) await reAuthB2();
-    const { bucketName } = b2GetBucketForFile(USERS_FILE);
-    await b2S3Download(bucketName, USERS_FILE);
-    return;
-  }
-  throw new Error('не настроено ни одно хранилище');
+async function loadUsers() {
+  if (usersLoaded) return true;
+  if (usersLoadPromise) return usersLoadPromise;
+  usersLoadPromise = Promise.resolve().then(async () => {
+    try {
+      let data;
+      try {
+        if (USE_SELF) data = await selfReadJson(USERS_FILE);
+        else if (USE_SB) data = await sbReadJson(USERS_FILE);
+        else if (USE_R2) {
+          const download = await r2Download(USERS_FILE);
+          const response = await axios.get(download.url, {
+            headers: { ...(download.extraHeaders || {}), ...(download.authHeader ? { Authorization: download.authHeader } : {}) },
+            timeout: 15000, responseType: 'text'
+          });
+          data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+        } else if (USE_B2) {
+          if (!b2Auth) await reAuthB2();
+          const { bucketName } = b2GetBucketForFile(USERS_FILE);
+          data = JSON.parse(await b2S3Download(bucketName, USERS_FILE));
+        } else throw new Error('No account storage configured');
+      } catch (error) {
+        if (error.response?.status !== 404) throw error;
+        data = null;
+      }
+      if (data !== null && (!data || typeof data !== 'object' || Array.isArray(data))) throw new Error('Invalid users.json');
+      const loaded = new Map();
+      for (const [name, account] of Object.entries(data || {})) {
+        if (!account || typeof account !== 'object' || Array.isArray(account)) throw new Error('Invalid users.json account');
+        loaded.set(name, account);
+      }
+      // Include state created while the initial read was pending. Commit only after validation.
+      for (const [name, account] of users) loaded.set(name, account);
+      users = loaded;
+      usersLoaded = true;
+      storageOnline = true;
+      console.log('Account storage loaded:', users.size);
+      return true;
+    } catch (error) {
+      storageOnline = false;
+      console.error('Account storage unavailable; registration is paused:', error.code || error.response?.status || error.message);
+      return false;
+    }
+  }).finally(() => { usersLoadPromise = null; });
+  return usersLoadPromise;
 }
 
-// Полное переподключение: свежие данные из хранилища + локальные (offline) изменения поверх
-async function reconnectStorage() {
-  // Локальные изменения, сделанные во время простоя — чтобы не потерять
-  const localDirty = storageDirty ? new Map(users) : null;
-  await loadUsers(); // свежие данные (проставит usersLoaded / storageOnline)
-  if (localDirty) {
-    let added = 0;
-    for (const [k, v] of localDirty) {
-      if (!users.has(k)) added++;
-      users.set(k, v); // локальные изменения — поверх свежих
+function saveUsers() {
+  storageDirty = true;
+  if (!usersLoaded) return Promise.resolve(false);
+  if (usersSavePromise) return usersSavePromise;
+  usersSavePromise = Promise.resolve().then(async () => {
+    while (storageDirty) {
+      storageDirty = false;
+      try {
+        const buffer = Buffer.from(JSON.stringify(Object.fromEntries(users), null, 2), 'utf-8');
+        if (USE_SELF) await selfUpload(USERS_FILE, buffer, 'application/json');
+        else if (USE_SB) await sbUpload(USERS_FILE, buffer, 'application/json');
+        else await storageUpload(USERS_FILE, buffer, 'application/json');
+        storageOnline = true;
+      } catch (error) {
+        storageOnline = false;
+        storageDirty = true;
+        console.error('Account save failed:', error.code || error.response?.status || error.message);
+        if (!usersRetryTimer) {
+          usersRetryTimer = setTimeout(() => {
+            usersRetryTimer = null;
+            saveUsers();
+          }, 10000);
+          usersRetryTimer.unref?.();
+        }
+        return false;
+      }
     }
-    console.log(`🔀 Наложены локальные изменения: ${localDirty.size} записей (новых: ${added})`);
+    if (usersRetryTimer) { clearTimeout(usersRetryTimer); usersRetryTimer = null; }
+    console.log('Accounts saved');
+    return true;
+  }).finally(() => { usersSavePromise = null; });
+  return usersSavePromise;
+}
+
+async function storageHealthCheck() {
+  try {
+    if (USE_SELF) {
+      await selfAxios('get', USERS_FILE, { cfg: { headers: { Authorization: 'Bearer ' + SELF_TOKEN }, timeout: 8000, responseType: 'text' } });
+    } else if (USE_SB) await sbReadJson(USERS_FILE);
+    else if (USE_R2) {
+      const download = await r2Download(USERS_FILE);
+      await axios.get(download.url, { headers: { ...(download.extraHeaders || {}), ...(download.authHeader ? { Authorization: download.authHeader } : {}) }, timeout: 8000 });
+    } else if (USE_B2) {
+      if (!b2Auth) await reAuthB2();
+      const { bucketName } = b2GetBucketForFile(USERS_FILE);
+      await b2S3Download(bucketName, USERS_FILE);
+    } else throw new Error('No account storage configured');
+  } catch (error) {
+    // Missing data on an otherwise reachable provider can be initialized safely.
+    if (error.response?.status !== 404) throw error;
   }
-  ensureHumanBotAccount();
-  storageDirty = false;
-  try { await saveUsers(); } catch (e) { /* уже прологировано в saveUsers */ }
-  if (!historyLoaded) await loadHistory();
-  if (historyLoaded) await saveHistory();
-  try { await loadAiConversations(); } catch (e) { console.error('⚠️ ai_conversations.json не перечитан:', e.message); }
-  try { await loadAiFiles(); } catch (e) { console.error('⚠️ ai_files.json не перечитан:', e.message); }
-  console.log('✅ Хранилище переподключено, все данные загружены');
+}
+
+async function reconnectStorage() {
+  if (storageReconnectPromise) return storageReconnectPromise;
+  storageReconnectPromise = Promise.resolve().then(async () => {
+    // Never replace loaded edits or resurrect deleted accounts with an older remote file.
+    if (!usersLoaded && !await loadUsers()) return false;
+    ensureHumanBotAccount();
+    const saved = await saveUsers();
+    if (!historyLoaded) await loadHistory();
+    if (historyLoaded) await saveHistory();
+    try { await loadAiConversations(); } catch (error) { console.error('AI conversations unavailable:', error.message); }
+    try { await loadAiFiles(); } catch (error) { console.error('AI files unavailable:', error.message); }
+    if (saved) console.log('Account storage reconnected and saved');
+    return saved;
+  }).finally(() => { storageReconnectPromise = null; });
+  return storageReconnectPromise;
 }
 
 async function storageWatchdog() {
-  if (!USE_SELF && !USE_SB && !USE_R2 && !USE_B2) return; // хранилища нет — нечего сторожить
-  let ok = false;
-  try {
-    if (USE_B2 && !b2Auth) await reAuthB2();
-    if (USE_SB && !storageOnline) await sbEnsureBucket();
-    await storageHealthCheck();
-    ok = true;
-  } catch (e) {
-    ok = false;
-  }
-  const wasOnline = storageOnline;
-  storageOnline = ok;
-  if (!ok) {
-    if (wasOnline || !storageDownSince) {
-      storageDownSince = Date.now();
-      console.error('⚠️  Хранилище отвалилось — изменения остаются в памяти процесса. Жду восстановления...');
+  if (storageWatchdogPromise) return storageWatchdogPromise;
+  if (!USE_SELF && !USE_SB && !USE_R2 && !USE_B2) return false;
+  storageWatchdogPromise = Promise.resolve().then(async () => {
+    const wasOnline = storageOnline;
+    try {
+      await storageHealthCheck();
+      storageOnline = true;
+      if (!wasOnline || !usersLoaded || storageDirty || !historyLoaded || historyDirty) {
+        const saved = await reconnectStorage();
+        if (!saved) return false;
+      }
+      storageDownSince = 0;
+      return true;
+    } catch (error) {
+      storageOnline = false;
+      if (!storageDownSince) storageDownSince = Date.now();
+      console.error('Storage remains unavailable:', error.code || error.response?.status || error.message);
+      return false;
     }
-    return;
-  }
-  if (!wasOnline || !usersLoaded || !historyLoaded || historyDirty) {
-    console.log('🔄 Хранилище снова доступно — переподключаюсь...');
-    await reconnectStorage();
-    storageDownSince = 0;
-  }
+  }).finally(() => { storageWatchdogPromise = null; });
+  return storageWatchdogPromise;
 }
-// Проверка каждые 30 секунд
 setInterval(storageWatchdog, 30000);
 
 // ========== ЗАГРУЗКА ФАЙЛОВ ==========
@@ -7277,6 +7268,10 @@ app.post('/api/login', async (req, res) => {
   if (isHumanBotUsername(authName)) {
     return res.status(403).json({ error: 'This account is managed by Aura.' });
   }
+  if (!usersLoaded || pendingRegistrations.has(authName)) {
+    res.setHeader('Retry-After', '5');
+    return res.status(503).json({ error: 'Хранилище аккаунтов временно недоступно. Повторите попытку.', code: 'ACCOUNT_STORAGE_UNAVAILABLE' });
+  }
 
   if (users.has(authName)) {
     if (action === 'register') return res.status(409).json({ error: 'User already exists' });
@@ -7316,8 +7311,21 @@ app.post('/api/login', async (req, res) => {
     recoveryEmail: null,
     emailVerified: false,
   };
+  pendingRegistrations.add(authName);
   users.set(authName, newUser);
-  await saveUsers();
+  let saved = false;
+  try {
+    saved = await saveUsers();
+    if (!saved) {
+      // A failed registration must not become a usable, memory-only account.
+      if (users.get(authName) === newUser) users.delete(authName);
+      storageDirty = true;
+      res.setHeader('Retry-After', '5');
+      return res.status(503).json({ error: 'Не удалось сохранить аккаунт. Повторите регистрацию.', code: 'ACCOUNT_STORAGE_UNAVAILABLE' });
+    }
+  } finally {
+    pendingRegistrations.delete(authName);
+  }
 
   if (email) {
     const code = Math.floor(100000 + Math.random() * 900000).toString();
@@ -8143,14 +8151,15 @@ function saveHistory() {
     else             console.log(`   ⚠️  Провайдер не настроен — данные только в памяти`);
 
     await initStorage();
-    await loadUsers();
+    if (!await loadUsers()) throw new Error('Account storage has not loaded; registration is paused');
     ensureHumanBotAccount();
-    await saveUsers();
+    const accountsSaved = await saveUsers();
     await loadHistory();
     await loadAiConversations();
     await loadAiFiles();
-    storageOnline = true;
-    console.log('✅ Хранилище инициализировано');
+    storageOnline = accountsSaved;
+    if (accountsSaved) console.log('✅ Хранилище инициализировано');
+    else console.error('Account storage loaded, but writes are unavailable; registration will report an error');
   } catch (err) {
     console.error('❌ Ошибка инициализации хранилища:', err.message);
     console.log('⚠️  Сервер запускается из памяти. Автопереподключение уже работает (каждые 30 сек) — данные подхватятся и будут слиты.');

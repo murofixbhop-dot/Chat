@@ -32,8 +32,8 @@ function fixture({ read = async () => [], write = async () => {} } = {}) {
       return timer;
     },
     clearTimeout(timer) { timer.cleared = true; },
-    storageDirty: false, users: new Map(),
-    loadUsers: async () => {}, saveUsers: async () => {}, ensureHumanBotAccount() {},
+    storageDirty: false, users: new Map(), usersLoaded: true, storageReconnectPromise: null,
+    loadUsers: async () => true, saveUsers: async () => true, ensureHumanBotAccount() {},
     loadAiConversations: async () => {}, loadAiFiles: async () => {}
   });
   vm.runInContext(state + historyFunctions + reconnect + `

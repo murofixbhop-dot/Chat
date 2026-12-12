@@ -8,7 +8,7 @@
     "test:registration": "node tests/registration.browser.cjs",
     "test:audio": "node tests/audio.browser.cjs",
     "test:video": "node tests/video.browser.cjs",
-    "test:storage": "node --test tests/self-client.test.js tests/history-storage.test.js"
+    "test:storage": "node --test tests/self-client.test.js tests/history-storage.test.js tests/users-storage.test.js"
   },
   "dependencies": {
     "axios": "^1.7.9",
