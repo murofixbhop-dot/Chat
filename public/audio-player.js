@@ -78,15 +78,12 @@ function buildAudioPlayer(msg, url) {
   card.id = pid;
   card.dataset.noTranslate = '';
   card.dataset.audioKind = voice ? 'voice' : 'track';
+  card.setAttribute('aria-label', voice ? 'Голосовое сообщение' : 'Аудиофайл');
   card.style.setProperty('--ap-progress', '0%');
   const source = _apSafeUrl(url);
   const info = _apTrackInfo(msg);
   const header = _apElement('div', 'ap-header');
-  if (voice) {
-    const label = _apElement('div', 'ap-label');
-    label.append(_apIcon('mic'), _apElement('span', '', 'Голосовое сообщение'));
-    header.append(label);
-  } else {
+  if (!voice) {
     const heading = _apElement('div', 'ap-heading');
     const title = _apElement('div', 'ap-title', info.title);
     title.title = info.title;
@@ -122,9 +119,9 @@ function buildAudioPlayer(msg, url) {
   play.setAttribute('aria-pressed', 'false');
   play.append(_apIcon('play'));
   const body = _apElement('div', 'vp-body');
-  const waveform = _apElement('div', 'vp-waveform');
+  const waveform = _apElement('div', voice ? 'vp-waveform' : 'ap-timeline');
   waveform.setAttribute('aria-hidden', 'false');
-  const bars = Array.from({ length: 48 }, (_, i) => {
+  const bars = Array.from({ length: voice ? 30 : 0 }, (_, i) => {
     const bar = _apElement('span', 'vp-bar');
     const height = 18 + Math.abs(Math.sin(i * .52) * Math.cos(i * .19)) * 78;
     bar.style.height = height.toFixed(1) + '%';
@@ -132,8 +129,11 @@ function buildAudioPlayer(msg, url) {
     waveform.append(bar);
     return bar;
   });
-  const cursor = _apElement('span', 'ap-cursor');
-  cursor.setAttribute('aria-hidden', 'true');
+  if (!voice) {
+    const cursor = _apElement('span', 'ap-cursor');
+    cursor.setAttribute('aria-hidden', 'true');
+    waveform.append(cursor);
+  }
   const seek = _apElement('input', 'ap-seek');
   seek.type = 'range';
   seek.min = '0';
@@ -142,7 +142,7 @@ function buildAudioPlayer(msg, url) {
   seek.value = '0';
   seek.disabled = true;
   seek.setAttribute('aria-label', 'Позиция воспроизведения');
-  waveform.append(cursor, seek);
+  waveform.append(seek);
   body.append(waveform);
   main.append(play, body);
 
@@ -377,7 +377,7 @@ function _vpReset(pid, audio) {
 }
 
 async function _apLoadWaveform(state, audio) {
-  if (state.waveformStarted || audio.duration > 600) return;
+  if (!state.bars.length || state.waveformStarted || audio.duration > 600) return;
   state.waveformStarted = true;
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   if (!AudioContext) return;

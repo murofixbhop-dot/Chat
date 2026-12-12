@@ -1892,7 +1892,7 @@ function addMessage(msg) {
   if (audioSlot) {
     const player = buildAudioPlayer(msg, fileUrl(msg.url));
     audioSlot.replaceWith(player);
-    if (isVoiceMessage(msg)) player.querySelector('.ap-message-meta').appendChild(bub.querySelector('.msg-meta'));
+    player.querySelector('.ap-message-meta').appendChild(bub.querySelector('.msg-meta'));
   }
 
   // Keep older messages with embedded audio compatible with the same controls.

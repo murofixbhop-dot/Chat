@@ -120,6 +120,14 @@ async function checkPlayers(browser, fixture, mobile) {
     assert.equal(await page.evaluate(() => window.audioTitleInjected || 0), 0);
     const music = row('music-wav').locator('.aura-audio-player');
     const voice = row('voice-recording').locator('.aura-audio-player');
+    assert.equal(await voice.locator('.ap-label').count(), 0);
+    assert.equal(await voice.locator('.ap-cursor').count(), 0);
+    assert.equal(await music.locator('.vp-bar').count(), 0);
+    assert.equal(await music.locator('.ap-timeline').count(), 1);
+    assert.equal(await music.locator('.ap-message-meta .msg-time').count(), 1);
+    const size = await music.evaluate(el => ({ width: el.offsetWidth, height: el.offsetHeight }));
+    assert.ok(size && Math.abs(size.width - (mobile ? 175 : 195)) <= 1 && size.height <= 115,
+      `Track card must be half its previous size: ${JSON.stringify(size)}`);
     const musicId = await music.getAttribute('id');
     const voiceId = await voice.getAttribute('id');
     await page.waitForFunction(id => _vpAudios[id]?.duration > 11, musicId);
@@ -183,7 +191,7 @@ async function checkPlayers(browser, fixture, mobile) {
         const box = player.getBoundingClientRect();
         return { left: box.left, right: box.right, width: box.width, viewport: innerWidth };
       }));
-      assert.ok(bounds.every(box => box.left >= 0 && box.right <= box.viewport + 1 && box.width >= 200), `Player must fit mobile viewport: ${JSON.stringify(bounds)}`);
+      assert.ok(bounds.every(box => box.left >= 0 && box.right <= box.viewport + 1 && box.width >= 170 && box.width <= 176), `Player must fit mobile viewport: ${JSON.stringify(bounds)}`);
     }
     await voice.locator('.vp-play').click();
     await page.waitForFunction(id => !_vpAudios[id].paused, voiceId);
