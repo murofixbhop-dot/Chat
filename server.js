@@ -262,67 +262,16 @@ let SELF_URL   = (process.env.SELF_URL && !process.env.SELF_URL.includes('aura-f
 const SELF_TOKEN = process.env.SELF_TOKEN || '24bba6fa12fcfd6021c74bd501cbe9b3528e8ff03a84c3dba5350d958f051f19';
 const USE_SELF   = !!(SELF_URL && SELF_TOKEN);
 
-// CDN-эджи Tailscale Funnel (fallback, если DNS на хостинге кэширует NXDOMAIN)
-const SELF_FALLBACK_IPS = ['185.40.234.37', '185.40.234.172', '185.40.234.210'];
-let _selfHost = null;
-try { _selfHost = new URL(SELF_URL).hostname; } catch (e) { _selfHost = null; }
-
-function makeSelfAgent(ip) {
-  // custom lookup: при ошибке DNS возвращает известный IP CDN
-  return new https.Agent({
-    keepAlive: false, // новые соединения — CDN Tailscale рвёт долгие keep-alive
-    lookup(hostname, opts, cb) {
-      dns.lookup(hostname, opts, (err, address, family) => {
-        if (err) {
-          cb(null, ip, 4);
-        } else {
-          cb(null, address, family);
-        }
-      });
-    },
-  });
-}
-const _selfAgents = SELF_FALLBACK_IPS.map(makeSelfAgent);
-
-function selfRequestConfig() {
-  const base = { maxContentLength: Infinity, maxBodyLength: Infinity, timeout: 300000, validateStatus: s => s < 500, family: 4 };
-  // Пробуем по порядку: обычный DNS, затем каждый CDN IP
-  const attempts = [undefined, ..._selfAgents];
-  return { base, attempts };
-}
-
-async function selfAxios(method, fileName, opts = {}) {
-  const url = `${SELF_URL}/f?p=${encodeURIComponent(fileName)}`;
-  const { base, attempts } = selfRequestConfig();
-  let lastErr = null;
-  for (const agent of attempts) {
-    const cfg = { ...base, ...opts.cfg };
-    if (agent) {
-      cfg.httpsAgent = agent;
-      if (_selfHost) cfg.headers = { ...(cfg.headers || {}), Host: _selfHost };
-    }
-    try {
-      let resp;
-      if (method === 'get' || method === 'delete' || method === 'head') {
-        resp = await axios[method](url, cfg);
-      } else {
-        resp = await axios[method](url, opts.data, cfg);
-      }
-      if (resp.status >= 400) {
-        throw Object.assign(new Error(`[SELF] ${method.toUpperCase()} failed ${resp.status}`), { response: resp });
-      }
-      return resp;
-    } catch (e) {
-      lastErr = e;
-      if (e.response && e.response.status < 500) throw e; // 4xx — не повторяем на других IP
-      console.error(`[SELF] ${method.toUpperCase()} ${fileName} попытка ${agent ? 'IP' : 'DNS'} не удалась:`, e.code || e.errno || '', e.message || '(пустая ошибка)');
-      if (agent !== undefined || attempts.indexOf(agent) < attempts.length - 1) {
-        await new Promise(res => setTimeout(res, 400));
-      }
-    }
-  }
-  throw lastErr || new Error('[SELF] all attempts failed');
-}
+// Use the original hostname for TLS/SNI, and route each retry to a distinct edge.
+const defaultSelfEdges = ['185.40.234.37', '185.40.234.172', '185.40.234.210'];
+const selfEndpoint = new URL(SELF_URL);
+const configuredSelfEdges = process.env.SELF_FALLBACK_IPS;
+const SELF_FALLBACK_IPS = configuredSelfEdges !== undefined
+  ? configuredSelfEdges.split(',').map(ip => ip.trim()).filter(Boolean)
+  : selfEndpoint.hostname.endsWith('.ts.net') ? defaultSelfEdges : [];
+const selfAxios = require('./server/self-client').createSelfClient({
+  axios, http, https, dns, url: SELF_URL, fallbackIPs: SELF_FALLBACK_IPS
+});
 
 async function selfUpload(fileName, buffer, contentType) {
   await selfAxios('put', fileName, {
@@ -2818,7 +2767,8 @@ async function reconnectStorage() {
   ensureHumanBotAccount();
   storageDirty = false;
   try { await saveUsers(); } catch (e) { /* уже прологировано в saveUsers */ }
-  try { await loadHistory(); } catch (e) { console.error('⚠️ history.json не перечитан:', e.message); }
+  if (!historyLoaded) await loadHistory();
+  if (historyLoaded) await saveHistory();
   try { await loadAiConversations(); } catch (e) { console.error('⚠️ ai_conversations.json не перечитан:', e.message); }
   try { await loadAiFiles(); } catch (e) { console.error('⚠️ ai_files.json не перечитан:', e.message); }
   console.log('✅ Хранилище переподключено, все данные загружены');
@@ -2840,11 +2790,11 @@ async function storageWatchdog() {
   if (!ok) {
     if (wasOnline || !storageDownSince) {
       storageDownSince = Date.now();
-      console.error('⚠️  Хранилище отвалилось — работаю из памяти, сохраняю изменения локально. Жду восстановления...');
+      console.error('⚠️  Хранилище отвалилось — изменения остаются в памяти процесса. Жду восстановления...');
     }
     return;
   }
-  if (!wasOnline || !usersLoaded) {
+  if (!wasOnline || !usersLoaded || !historyLoaded || historyDirty) {
     console.log('🔄 Хранилище снова доступно — переподключаюсь...');
     await reconnectStorage();
     storageDownSince = 0;
@@ -8039,6 +7989,11 @@ app.post('/api/delete-group', requireAuth, async (req, res) => {
 const HISTORY_FILE = 'history.json';
 const MAX_HISTORY = 2000;
 let messageHistory = [];
+let historyLoaded = false;
+let historyDirty = false;
+let historyLoadPromise = null;
+let historySavePromise = null;
+let historyRetryTimer = null;
 
 // Удаление сообщения
 // в”Ђв”Ђ РћС‡РёСЃС‚РєР° РёСЃС‚РѕСЂРёРё РіСЂСѓРїРїС‹ (С‚РѕР»СЊРєРѕ СЃРѕР·РґР°С‚РµР»СЊ) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
@@ -8093,59 +8048,88 @@ app.post('/api/delete-message', requireAuth, async (req, res) => {
 });
 
 async function loadHistory() {
-  try {
-    if (USE_SELF) {
-      const data = await selfReadJson(HISTORY_FILE);
-      if (data && Array.isArray(data)) {
-        messageHistory = data.slice(-MAX_HISTORY);
-        console.log(`📁 Загружено ${messageHistory.length} сообщений`);
+  // Once loaded, memory owns edits and deletions until they have been saved.
+  if (historyLoaded) return true;
+  if (historyLoadPromise) return historyLoadPromise;
+  historyLoadPromise = (async () => {
+    try {
+      let data;
+      if (USE_SELF) data = await selfReadJson(HISTORY_FILE);
+      else if (USE_SB) data = await sbReadJson(HISTORY_FILE);
+      else if (USE_R2) {
+        const download = await r2Download(HISTORY_FILE);
+        const response = await axios.get(download.url, {
+          headers: { ...(download.extraHeaders || {}), ...(download.authHeader ? { Authorization: download.authHeader } : {}) },
+          timeout: 15000, responseType: 'text'
+        });
+        data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+      } else {
+        if (!b2Auth) await reAuthB2();
+        const { bucketName } = b2GetBucketForFile(HISTORY_FILE);
+        data = JSON.parse(await b2S3Download(bucketName, HISTORY_FILE));
       }
-      return;
-    }
-    if (USE_SB) {
-      const data = await sbReadJson(HISTORY_FILE);
-      if (data && Array.isArray(data)) {
-        messageHistory = data.slice(-MAX_HISTORY);
-        console.log(`📁 Загружено ${messageHistory.length} сообщений`);
+      if (data !== null && !Array.isArray(data)) throw new Error('Invalid history.json');
+      const merged = new Map();
+      for (const [index, message] of (data || []).entries()) {
+        if (!message || typeof message !== 'object' || Array.isArray(message)) throw new Error('Invalid history.json message');
+        merged.set(message.id == null ? 'remote:' + index : 'id:' + String(message.id), message);
       }
-      return;
-    }
-    if (!b2Auth) await reAuthB2();
-    const { bucketName } = b2GetBucketForFile(HISTORY_FILE);
-    const text = await b2S3Download(bucketName, HISTORY_FILE);
-    const data = JSON.parse(text);
-    if (data && Array.isArray(data)) {
-      messageHistory = data.slice(-MAX_HISTORY);
+      // Messages accepted during a failed/slow initial load take precedence.
+      messageHistory.forEach((message, index) => merged.set(message.id == null ? 'local:' + index : 'id:' + String(message.id), message));
+      messageHistory = [...merged.values()].slice(-MAX_HISTORY);
+      historyLoaded = true;
       console.log(`📁 Загружено ${messageHistory.length} сообщений`);
+      return true;
+    } catch (error) {
+      if (error.response?.status === 404) {
+        // Only a confirmed missing file is a safe empty starting point.
+        historyLoaded = true;
+        console.log('📁 history.json не найден — сохраняем сообщения из памяти');
+        return true;
+      }
+      console.error('История недоступна, сохранение отложено:', error.message);
+      return false;
     }
-  } catch (err) {
-    console.log('📁 history.json не найден — начинаем пустыми');
-  }
+  })();
+  try { return await historyLoadPromise; }
+  finally { historyLoadPromise = null; }
 }
 
-async function saveHistory() {
-  try {
-    const jsonBuffer = Buffer.from(JSON.stringify(messageHistory), 'utf-8');
-    if (USE_SELF) {
-      await selfUpload(HISTORY_FILE, jsonBuffer, 'application/json');
-    } else if (USE_SB) {
-      await sbUpload(HISTORY_FILE, jsonBuffer, 'application/json');
-    } else if (USE_B2) {
-      if (!b2Auth) await reAuthB2();
-      const { bucketName } = b2GetBucketForFile(HISTORY_FILE);
-      await b2S3Upload(bucketName, HISTORY_FILE, jsonBuffer, 'application/json');
-    } else {
-      await storageUpload(HISTORY_FILE, jsonBuffer, 'application/json');
+function saveHistory() {
+  historyDirty = true;
+  if (!historyLoaded) return Promise.resolve(false);
+  if (historySavePromise) return historySavePromise;
+  // One writer per history file: an older PUT cannot finish after a newer PUT.
+  historySavePromise = Promise.resolve().then(async () => {
+    while (historyDirty) {
+      historyDirty = false;
+      const jsonBuffer = Buffer.from(JSON.stringify(messageHistory), 'utf-8');
+      try {
+        if (USE_SELF) await selfUpload(HISTORY_FILE, jsonBuffer, 'application/json');
+        else if (USE_SB) await sbUpload(HISTORY_FILE, jsonBuffer, 'application/json');
+        else if (USE_B2) {
+          if (!b2Auth) await reAuthB2();
+          const { bucketName } = b2GetBucketForFile(HISTORY_FILE);
+          await b2S3Upload(bucketName, HISTORY_FILE, jsonBuffer, 'application/json');
+        } else await storageUpload(HISTORY_FILE, jsonBuffer, 'application/json');
+      } catch (error) {
+        historyDirty = true;
+        console.error('Ошибка сохранения истории:', error.message);
+        if (!historyRetryTimer) {
+          historyRetryTimer = setTimeout(() => {
+            historyRetryTimer = null;
+            saveHistory(); // Snapshot the latest memory, never replay an old buffer.
+          }, 10000);
+          historyRetryTimer.unref?.();
+        }
+        return false;
+      }
     }
+    if (historyRetryTimer) { clearTimeout(historyRetryTimer); historyRetryTimer = null; }
     console.log('💾 История сохранена');
-  } catch (err) {
-    console.error('Ошибка сохранения истории:', err.message);
-    // Повтор через 10с при временной ошибке сети
-    if (!saveHistory._retry) {
-      saveHistory._retry = true;
-      setTimeout(() => { saveHistory._retry = false; saveHistory(); }, 10000);
-    }
-  }
+    return true;
+  }).finally(() => { historySavePromise = null; });
+  return historySavePromise;
 }
 
 // ========== ИНИЦИАЛИЗАЦИЯ ХРАНИЛИЩА ==========
