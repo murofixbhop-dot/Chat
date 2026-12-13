@@ -25,7 +25,7 @@
   <link rel="stylesheet" href="/critical-icons.css?v=29"/>
   <link rel="preload" href="/vendor/tabler-icons/tabler-icons.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'"/>
   <noscript><link rel="stylesheet" href="/vendor/tabler-icons/tabler-icons.min.css"/></noscript>
-  <link rel="stylesheet" href="style.css?v=42"/>
+  <link rel="stylesheet" href="style.css?v=43"/>
   <link rel="stylesheet" href="/audio-player.css?v=40"/>
 </head>
 <body>
@@ -70,21 +70,25 @@
 </div>
 
 <!-- CIRCLE RECORD -->
-<div id="circleOverlay" class="circle-overlay">
-  <div class="circle-card square-card">
+<div id="circleOverlay" class="circle-overlay" tabindex="-1" role="dialog" aria-modal="true" aria-label="Запись квадрата">
+  <div class="circle-card">
     <div class="square-preview-wrap">
       <video id="circlePreview" autoplay muted playsinline></video>
-      <!-- Прогресс-рамка (квадратная SVG анимация) -->
-      <svg class="square-progress-svg" viewBox="0 0 220 220" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
-        <rect class="sq-bg" x="4" y="4" width="212" height="212" rx="20" ry="20"/>
-        <rect class="sq-fg" id="cFg" x="4" y="4" width="212" height="212" rx="20" ry="20"/>
+      <svg class="square-progress-svg" viewBox="0 0 220 220" aria-hidden="true">
+        <rect class="sq-bg" x="3" y="3" width="214" height="214" rx="26"/>
+        <rect class="sq-fg" x="3" y="3" width="214" height="214" rx="26" pathLength="100"/>
       </svg>
-      <div class="circle-badge"><span class="rec-dot"></span>REC</div>
     </div>
-    <div class="circle-time" id="circleTimer">0:00</div>
+    <div class="circle-status">
+      <button type="button" id="circleSwitch" class="circle-switch" onclick="switchCircleCamera()" aria-label="Переключить камеру" title="Переключить камеру">
+        <i class="ti ti-refresh" aria-hidden="true"></i>
+      </button>
+      <div class="circle-time" id="circleTimer" role="timer">0:00</div>
+      <div class="circle-badge">REC</div>
+    </div>
     <div class="circle-actions">
-      <button class="btn-ghost" onclick="cancelCircleRecord()"><i class="ti ti-x"></i> Отмена</button>
-      <button class="btn-primary" onclick="sendCircleRecord()"><i class="ti ti-send"></i> Отправить</button>
+      <button type="button" id="circleCancel" class="btn-ghost" onclick="cancelCircleRecord()"><i class="ti ti-x"></i> Отмена</button>
+      <button type="button" id="circleSend" class="btn-primary" onclick="sendCircleRecord()"><i class="ti ti-send"></i> Отправить</button>
     </div>
   </div>
 </div>
@@ -425,7 +429,7 @@
 
 <script src="/socket.io/socket.io.js"></script>
 <script src="/audio-player.js?v=38"></script>
-<script src="script.js?v=40"></script>
+<script src="script.js?v=41"></script>
 <script src="boot.js?v=29"></script>
 <script src="i18n.js?v=33"></script>
 

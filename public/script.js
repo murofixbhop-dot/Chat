@@ -523,13 +523,10 @@ let recStream      = null;
 let recTimer       = null;
 let recSeconds     = 0;
 let isRecording    = false;
+let voiceVersion   = 0;
 
 // Circle state
-let circleRec      = null;
-let circleChunks   = [];
-let circleStream   = null;
-let circleTimerID  = null;
-let circleSecs     = 0;
+let circleRecording = null;
 
 // Peer / call
 let peer           = null;
@@ -2677,10 +2674,16 @@ if (isMobile) {
 
 async function startVoice() {
   if (isRecording) return;
+  const version = ++voiceVersion;
   isRecording = true;
   sendBtn.style.background = 'linear-gradient(135deg,var(--danger),#c53030)';
   try {
-    recStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() });
+    if (version !== voiceVersion) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    recStream = stream;
     const mimes = ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/webm'];
     const mime  = mimes.find(m => MediaRecorder.isTypeSupported(m)) || 'audio/webm';
     mediaRecorder = new MediaRecorder(recStream, { mimeType: mime, audioBitsPerSecond: 96000 });
@@ -2705,6 +2708,7 @@ async function startVoice() {
       recTimer_el.textContent = `${m}:${s.toString().padStart(2,'0')}`;
     }, 1000);
   } catch {
+    if (version !== voiceVersion) return;
     toast('Нет доступа к микрофону', 'error');
     isRecording = false;
     resetSendBtn();
@@ -2712,14 +2716,15 @@ async function startVoice() {
 }
 
 function stopVoice() {
-  if (!mediaRecorder || mediaRecorder.state === 'inactive') { stopRecUI(); return; }
+  if (!mediaRecorder || mediaRecorder.state === 'inactive') { cancelRecording(); return; }
   try { mediaRecorder.requestData(); } catch {}  // flush last chunk
   mediaRecorder.stop();  // onstop fires after all chunks collected
 }
 
 function cancelRecording() {
+  ++voiceVersion;
   recStream?.getTracks().forEach(t => t.stop());
-  if (mediaRecorder?.state !== 'inactive') {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
     mediaRecorder.ondataavailable = null;
     mediaRecorder.onstop = null;
     mediaRecorder.stop();
@@ -2759,70 +2764,185 @@ async function uploadVoice(blob, ext) {
 // ── Circle  ← КРАСОТА
 const circleOverlay = $('circleOverlay');
 const circlePreview = $('circlePreview');
-const circleFg      = $('cFg');
-const circleTimeEl  = $('circleTimer');
-const MAX_CIRCLE    = 60;
+const circleSwitch = $('circleSwitch');
+const circleTimeEl = $('circleTimer');
+const MAX_CIRCLE = 60;
+const CIRCLE_SIZE = 480;
+circleOverlay.style.setProperty('--circle-duration', MAX_CIRCLE + 's');
+
+function createCircleStream(recording) {
+  const canvas = document.createElement('canvas');
+  if (!canvas.captureStream) return recording.stream;
+  canvas.width = canvas.height = CIRCLE_SIZE;
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  // MediaRecorder должен видеть одни и те же дорожки при смене камеры.
+  const output = canvas.captureStream(30);
+  for (const mic of recording.stream.getAudioTracks()) output.addTrack(mic);
+  recording.drawTimer = setInterval(() => {
+    const { videoWidth, videoHeight, readyState } = circlePreview;
+    const side = Math.min(videoWidth, videoHeight);
+    if (!side || readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    ctx.drawImage(circlePreview, (videoWidth - side) / 2, (videoHeight - side) / 2,
+      side, side, 0, 0, CIRCLE_SIZE, CIRCLE_SIZE);
+  }, 1000 / 30);
+  return output;
+}
 
 async function startCircleRecord() {
+  if (!currentUser || !currentRoom || circleRecording) return;
+  attachMenu.classList.remove('open');
+  const recording = {
+    room: currentRoom, reply: _replyMsg, chunks: [], sending: false
+  };
+  circleRecording = recording;
   try {
-    circleStream = await navigator.mediaDevices.getUserMedia({
-      video: { width:400, height:400, facingMode:'user' },
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: CIRCLE_SIZE, height: CIRCLE_SIZE, facingMode: 'user' },
       audio: audioConstraints()
     });
-    circlePreview.srcObject = circleStream;
-    circleOverlay.classList.add('open');
+    if (circleRecording !== recording) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
 
-    const mimes = ['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
-    const mime  = mimes.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
-    circleRec = new MediaRecorder(circleStream, { mimeType: mime, videoBitsPerSecond: 800000 });
-    circleChunks = [];
-    circleRec.ondataavailable = e => e.data.size && circleChunks.push(e.data);
-    circleRec.start(200);
-    circleSecs = 0;
-    const PERIM = 813.7; // периметр прямоугольника 212x212 rx=20
-    if (circleFg) { circleFg.style.strokeDasharray = PERIM; circleFg.style.strokeDashoffset = '0'; }
-    circleTimerID = setInterval(() => {
-      circleSecs++;
-      const m = Math.floor(circleSecs/60), sec = circleSecs % 60;
-      circleTimeEl.textContent = `${m}:${sec.toString().padStart(2,'0')}`;
-      if (circleFg) circleFg.style.strokeDashoffset = PERIM * (circleSecs / MAX_CIRCLE);
-      if (circleSecs >= MAX_CIRCLE) sendCircleRecord();
-    }, 1000);
-  } catch { toast('Нет доступа к камере', 'error'); }
+    recording.stream = stream;
+    recording.camera = stream.getVideoTracks()[0];
+    recording.facing = recording.camera.getSettings().facingMode || 'user';
+    circlePreview.srcObject = new MediaStream([recording.camera]);
+    recording.stream = createCircleStream(recording);
+    circleSwitch.disabled = recording.stream === stream;
+    const mimes = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+    const mime = mimes.find(type => MediaRecorder.isTypeSupported(type));
+    const recorder = new MediaRecorder(recording.stream, {
+      ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 800000
+    });
+    recording.recorder = recorder;
+    recorder.ondataavailable = event => {
+      if (event.data.size) recording.chunks.push(event.data);
+    };
+    recorder.onerror = () => {
+      if (circleRecording !== recording) return;
+      cancelCircleRecord();
+      toast('Ошибка записи квадрата', 'error');
+    };
+    recorder.start(200);
+    circleTimeEl.textContent = '0:00';
+    circleOverlay.classList.add('open');
+    circleOverlay.focus({ preventScroll: true });
+    const started = performance.now();
+    recording.timer = setInterval(() => {
+      const seconds = Math.floor((performance.now() - started) / 1000);
+      if (seconds >= MAX_CIRCLE) return sendCircleRecord();
+      const time = '0:' + String(seconds).padStart(2, '0');
+      if (circleTimeEl.textContent !== time) circleTimeEl.textContent = time;
+    }, 250);
+  } catch {
+    if (circleRecording !== recording) return;
+    cancelCircleRecord();
+    toast('Не удалось начать запись. Проверьте доступ к камере и микрофону', 'error');
+  }
+}
+
+async function switchCircleCamera() {
+  const recording = circleRecording;
+  if (circleSwitch.disabled || recording?.recorder?.state !== 'recording') return;
+  circleSwitch.disabled = true;
+  const previous = recording.camera;
+  const { deviceId } = previous.getSettings();
+  const facing = recording.facing === 'user' ? 'environment' : 'user';
+  const openCamera = mode => navigator.mediaDevices.getUserMedia({
+    audio: false, video: { width: CIRCLE_SIZE, height: CIRCLE_SIZE, facingMode: mode }
+  });
+  const active = () => circleRecording === recording && !recording.sending;
+  try {
+    let stream;
+    try {
+      stream = await openCamera({ exact: facing });
+    } catch (error) {
+      // На некоторых телефонах вторую камеру можно открыть только после остановки первой.
+      if (!active() || !['NotReadableError', 'AbortError'].includes(error.name)) throw error;
+      previous.stop();
+      stream = await openCamera({ exact: facing }).catch(() => null);
+      if (active() && !stream) stream = await openCamera(recording.facing);
+    }
+    if (!stream) return;
+    const camera = stream.getVideoTracks()[0];
+    if (!active()) {
+      camera.stop();
+      return;
+    }
+    const settings = camera.getSettings();
+    const same = (deviceId && settings.deviceId === deviceId) ||
+      (settings.facingMode && settings.facingMode !== facing);
+    if (same && previous.readyState === 'live') {
+      camera.stop();
+    } else {
+      circlePreview.srcObject = stream;
+      recording.camera = camera;
+      recording.facing = settings.facingMode || (same ? recording.facing : facing);
+      previous.stop();
+    }
+    if (same) toast('Вторая камера недоступна', 'info', 2000);
+  } catch {
+    if (active()) {
+      const message = previous.readyState === 'ended'
+        ? 'Камера отключилась. Записанный фрагмент можно отправить'
+        : 'Вторая камера недоступна';
+      toast(message, 'error');
+    }
+  } finally {
+    if (active()) circleSwitch.disabled = false;
+  }
+}
+
+function closeCircleRecord(recording) {
+  clearInterval(recording.timer);
+  clearInterval(recording.drawTimer);
+  const { recorder } = recording;
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+  recording.camera?.stop();
+  recording.stream?.getTracks().forEach(track => track.stop());
+  circlePreview.srcObject = null;
+  circleOverlay.classList.remove('open');
 }
 
 function cancelCircleRecord() {
-  clearInterval(circleTimerID);
-  circleRec?.stop();
-  circleStream?.getTracks().forEach(t => t.stop());
-  circleChunks = [];
-  circleOverlay.classList.remove('open');
+  if (!circleRecording) return;
+  closeCircleRecord(circleRecording);
+  circleRecording = null;
 }
 
 async function sendCircleRecord() {
-  clearInterval(circleTimerID);
-  if (circleRec?.state !== 'inactive') circleRec.stop();
-  circleStream?.getTracks().forEach(t => t.stop());
-  circleOverlay.classList.remove('open');
-  await new Promise(r => setTimeout(r, 300));
-  if (!circleChunks.length) return;
-  const mime = circleRec?.mimeType || 'video/webm';
-  const blob = new Blob(circleChunks, { type: mime });
-  const ext  = mime.includes('mp4') ? 'mp4' : 'webm';
-  const fd   = new FormData();
-  fd.append('file', blob, `circle.${ext}`);
-  toast('Отправка кружка…', 'info', 2000);
+  const recording = circleRecording;
+  if (recording?.recorder?.state !== 'recording' || recording.sending) return;
+  recording.sending = true;
+  const { recorder, chunks, room, reply } = recording;
+  const stopped = new Promise(resolve => recorder.addEventListener('stop', resolve, { once: true }));
+  closeCircleRecord(recording);
+  await stopped;
+  if (circleRecording !== recording) return;
   try {
-    const r = await fetch('/upload', { method: 'POST', body: fd });
-    const d = await r.json();
-    if (d.success) {
-      socket.emit('media-message', {
-        mediaData: { type: 'video_circle', url: d.url, fileName: d.name, text: '' },
-        room: currentRoom
-      });
-    } else toast('Ошибка отправки кружка', 'error');
-  } catch { toast('Ошибка отправки кружка', 'error'); }
-  circleChunks = [];
+    if (!chunks.length) throw new Error('Empty recording');
+    const mime = recorder.mimeType || chunks[0].type || 'video/webm';
+    const data = new FormData();
+    data.append('file', new Blob(chunks, { type: mime }), mime.includes('mp4') ? 'circle.mp4' : 'circle.webm');
+    toast('Отправка квадрата…', 'info', 2000);
+    const response = await fetch('/upload', { method: 'POST', body: data });
+    const result = await response.json();
+    if (circleRecording !== recording) return;
+    if (!result.success) throw new Error('Upload failed');
+    const replyTo = reply ? { id: reply.id, user: reply.user, text: reply.text?.slice(0, 100), type: reply.type } : undefined;
+    socket.emit('media-message', {
+      mediaData: { type: 'video_circle', url: result.url, fileName: result.name, text: '' },
+      room, replyTo
+    });
+    if (reply && _replyMsg === reply) cancelReply();
+  } catch {
+    if (circleRecording === recording) toast('Ошибка отправки квадрата', 'error');
+  } finally {
+    if (circleRecording === recording) circleRecording = null;
+  }
 }
 
 // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
@@ -8972,6 +9092,7 @@ function endCall(notifyPeers = true) {
   _cleanup();
 }
 function doLogout() {
+  cancelCircleRecord();
   stopAudioPlayers();
   // Очищаем сессию и возвращаем на экран входа
   localStorage.removeItem('aura_user');

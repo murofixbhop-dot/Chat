@@ -1299,6 +1299,7 @@ option { background: var(--surface2); color: var(--text); }
   box-shadow: 0 4px 20px var(--accent-glow);
   transition: all .18s cubic-bezier(.16,1,.3,1); position: relative; overflow: hidden;
 }
+.send-fab.mic-mode { touch-action: none; }
 .send-fab::after { content:''; position:absolute; inset:0; background:linear-gradient(135deg,rgba(255,255,255,.18) 0%,transparent 60%); pointer-events:none; }
 .send-fab:hover:not(:disabled) { transform: scale(1.08) translateY(-1px); box-shadow: 0 8px 28px var(--accent-glow); }
 .send-fab:active:not(:disabled) { transform: scale(.94); }
@@ -1395,31 +1396,83 @@ option { background: var(--surface2); color: var(--text); }
 ════════════════════════════════════════════════ */
 .circle-overlay {
   display: none; position: fixed; inset: 0; z-index: 5500;
-  background: rgba(0,0,0,.75);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   align-items: center; justify-content: center;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  color: #fff;
+  background: radial-gradient(ellipse at 74% 78%, rgba(93,69,192,.23), transparent 44%), rgba(3,3,6,.83);
+  backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px);
 }
-.circle-overlay.open { display: flex; }
+.circle-overlay.open { display: flex; outline: none; }
 .circle-card {
-  display: flex; flex-direction: column; align-items: center; gap: 20px;
-  animation: scaleIn .3s cubic-bezier(.16,1,.3,1);
+  display: grid; justify-items: center; align-items: center;
+  grid-template-rows: 1fr auto auto 1.1fr auto;
+  width: min(92vw, 460px); height: min(100%, 900px);
+  padding-bottom: min(9dvh, 78px);
+  animation: scaleIn .25s cubic-bezier(.16,1,.3,1);
 }
-.circle-preview-wrap { width: 220px; height: 220px; position: relative; }
-.circle-preview-wrap video {
-  width: 200px; height: 200px; border-radius: 50%;
-  object-fit: cover; position: absolute; top: 10px; left: 10px;
+.square-preview-wrap {
+  grid-row: 2; position: relative; overflow: hidden;
+  width: min(84vw, 55dvh, 420px); aspect-ratio: 1;
+  border-radius: 13%; background: #0b0b0e;
+  box-shadow: 0 4px 24px rgba(0,0,0,.35);
 }
-.circle-svg { position: absolute; inset: 0; transform: rotate(-90deg); }
-.c-bg  { fill:none; stroke:rgba(255,255,255,.15); stroke-width:5; }
-.c-fg  { fill:none; stroke:var(--danger); stroke-width:5; stroke-linecap:round; stroke-dasharray:628.3; stroke-dashoffset:628.3; transition:stroke-dashoffset 1s linear; }
+.square-preview-wrap video {
+  display: block; width: 100%; height: 100%; object-fit: cover;
+}
+.square-progress-svg {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; fill: none; stroke-width: 3.2;
+}
+.sq-bg { stroke: rgba(255,255,255,.18); }
+.sq-fg {
+  stroke: #7c7aff; stroke-linecap: round; stroke-dasharray: 100;
+  animation: circleCountdown var(--circle-duration) linear forwards;
+}
+@keyframes circleCountdown { to { stroke-dashoffset: 100; } }
+.circle-status {
+  grid-row: 3; display: flex; align-items: center; gap: 14px;
+  margin-top: clamp(12px, 3.5dvh, 28px);
+}
+.circle-switch {
+  display: grid; place-items: center;
+  width: 44px; height: 42px; border-radius: 13px;
+  font-size: 24px; background: rgba(255,255,255,.16);
+  transition: background .15s, opacity .15s;
+}
+.circle-switch .ti { transform: scaleX(-1); font-size: 26px; }
+.circle-switch:hover { background: rgba(255,255,255,.24); }
+.circle-switch:disabled { opacity: .45; cursor: default; }
+.circle-time {
+  font-size: 24px; line-height: 1; font-weight: 700;
+  font-variant-numeric: tabular-nums; text-shadow: 0 2px 6px #000;
+}
 .circle-badge {
-  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
-  background: rgba(239,68,68,.85); color:#fff; font-size:11px; font-weight:700;
-  padding: 3px 10px; border-radius: 99px;
-  display: flex; align-items: center; gap: 5px;
+  padding: 0 14px; border-radius: 99px; background: #f34d52;
+  font-size: 13px; line-height: 24px; font-weight: 700;
 }
-.circle-time { font-size: 22px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
-.circle-actions { display: flex; gap: 14px; }
+.circle-actions {
+  grid-row: 5; display: grid; grid-template-columns: 1fr 1.2fr;
+  width: min(82vw, 390px); gap: clamp(10px, 3.5vw, 14px);
+}
+.circle-actions button {
+  min-height: clamp(46px, 7dvh, 54px); padding: 0 6px; border-radius: 18px;
+  color: white; font-size: clamp(15px, 4.6vw, 18px); gap: 9px;
+}
+.circle-actions .ti { font-size: 1.12em; }
+.circle-actions .btn-primary {
+  background: linear-gradient(115deg, #767dfc, #8655f8);
+  box-shadow: 0 5px 20px rgba(106,80,240,.2);
+}
+@media (orientation: landscape) and (max-height: 540px) and (min-width: 500px) {
+  .circle-card {
+    width: min(94%, 800px); padding: 0;
+    grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 24px;
+  }
+  .square-preview-wrap { grid-row: 1 / 3; width: min(88dvh, 40vw, 380px); }
+  .circle-status { grid-row: 1; align-self: end; margin: 0; }
+  .circle-actions { grid-row: 2; align-self: start; width: 100%; gap: 8px; }
+  .circle-actions button { font-size: clamp(13px, 2.4vw, 17px); gap: 5px; }
+}
 
 /* ════════════════════════════════════════════════
    MEDIA VIEWER  ← УДОБСТВО
@@ -2424,47 +2477,6 @@ video {
    SQUARE VIDEO — вместо кружка
 ════════════════════════════════════════════════ */
 
-/* Квадратная карточка записи */
-.square-card { padding: 12px !important; }
-
-.square-preview-wrap {
-  position: relative;
-  width: 220px; height: 220px;
-  border-radius: 20px;
-  overflow: hidden;
-  margin: 0 auto 10px;
-  background: #000;
-  box-shadow: 0 4px 24px rgba(0,0,0,.4);
-}
-
-.square-preview-wrap video {
-  width: 100%; height: 100%;
-  object-fit: cover;
-  display: block;
-  border-radius: 20px;
-}
-
-/* SVG прогресс-рамка */
-.square-progress-svg {
-  z-index: 2;
-}
-.sq-bg {
-  fill: none;
-  stroke: rgba(255,255,255,.15);
-  stroke-width: 4;
-}
-.sq-fg {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 4;
-  stroke-linecap: round;
-  stroke-dasharray: 813.7;
-  stroke-dashoffset: 0;
-  transition: stroke-dashoffset 1s linear;
-  transform-origin: center;
-  transform: rotate(-90deg) scaleX(-1);
-}
-
 /* Сообщение-квадрат в чате */
 .msg-square-wrap {
   position: relative;
@@ -2519,7 +2531,6 @@ video {
 }
 
 @media (max-width: 768px) {
-  .square-preview-wrap { width: 180px; height: 180px; }
   /* Мобильный — квадрат чуть меньше */
   .msg-square-wrap { width: 160px !important; height: 160px !important; }
   /* При расширении JS сам задаёт размер */
