@@ -2896,6 +2896,91 @@ video {
   }
 }
 
+/* Group profile */
+#groupProfileModal .user-profile-modal {
+  max-width: 420px;
+  padding: 28px 17px 24px;
+}
+#groupProfileModal .user-profile-modal > * { flex-shrink: 0; }
+.upm-group-photo { position: relative; margin-bottom: 10px; }
+.upm-group-photo .upm-avatar {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  border: 0;
+  border-radius: 20px;
+  background: linear-gradient(135deg,var(--accent),var(--accent2));
+  color: #fff;
+  font-size: 32px;
+}
+.upm-group-photo button { cursor: pointer; }
+.upm-camera {
+  bottom: -2px;
+  right: -3px;
+  border: 1px solid var(--border2);
+  background: var(--surface3);
+  color: var(--text);
+  box-shadow: 0 0 0 2px var(--surface);
+  font-size: 15px;
+}
+.upm-group-title { position: relative; max-width: calc(100% - 72px); }
+.upm-group-title .upm-name { overflow-wrap: anywhere; line-height: 28px; }
+.upm-edit-name {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: calc(50% - 16px);
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text2);
+  font-size: 17px;
+  cursor: pointer;
+}
+.upm-edit-name:hover { background: var(--surface3); color: var(--text); }
+#groupProfileModal .upm-clear,
+#groupProfileModal .upm-tabs { margin-bottom: 11px; }
+#groupProfileModal .upm-tab { flex: 1 0 auto; }
+.upm-add,
+#groupProfileModal .upm-leave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.upm-add {
+  margin-bottom: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface3);
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+}
+.upm-add:hover, .upm-add[aria-expanded="true"] { background: var(--accent-dim); }
+.upm-add i, .upm-leave i { font-size: 19px; }
+#groupProfileModal .upm-leave { margin: 18px 0 0; }
+#ugm-invite:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: var(--text2);
+  font-size: 13px;
+}
+#ugm-invite select { flex: 1; min-width: 0; padding: 10px; }
+#ugm-invite button { width: auto; padding: 10px 14px; }
+@media (max-width: 400px) {
+  #groupProfileModal .user-profile-modal { padding: 22px 12px 20px; }
+  #groupProfileModal .upm-tab { flex-direction: column; gap: 3px; font-size: 12px; }
+  #groupProfileModal .upm-tab i { font-size: 16px; }
+}
+
 /* ── Group members list ──────────────────────────────────────── */
 .upm-members-list {
   display: flex;

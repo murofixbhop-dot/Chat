@@ -1039,6 +1039,7 @@ localStorage.removeItem('aura_pass');
 // USER DATA  ← УДОБСТВО
 // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
 async function loadUserData() {
+  const revision = groupRevision;
   try {
     const r = await fetch('/api/get-user-data', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1053,7 +1054,7 @@ async function loadUserData() {
       friendRequests = d.friendRequests || [];
     }
     sentFriendRequests = d.sentFriendRequests || [];
-    groups         = d.groups         || [];
+    syncGroupList(d.groups, revision);
     // Сохраняем email восстановления если вернулся с сервера
     if (d.recoveryEmail !== undefined) {
       userData.recoveryEmail = d.recoveryEmail;
@@ -1062,7 +1063,6 @@ async function loadUserData() {
       userData.emailVerified = d.emailVerified;
     }
     renderFriends();
-    renderGroups();
     renderRequests();
     updateReqBadge();
 
@@ -1301,7 +1301,7 @@ function renderGroups() {
   });
   // Обновляем ключ с учётом непрочитанных
   const gUnreadKey = [...groupUnreadCounts.entries()].map(([k,v])=>k+':'+v).join(',');
-  const newGKey = sortedGroups.map(g => g.id + g.name).join('|') + '|' + (currentRoom||'') + '|' + gUnreadKey;
+  const newGKey = JSON.stringify(sortedGroups.map(g => [g.id, g.name, g.avatar, (g.members || []).length])) + '|' + (currentRoom||'') + '|' + gUnreadKey;
   if (ul._lastKey === newGKey) return;
   ul._lastKey = newGKey;
   sortedGroups.forEach((g, idx) => {
@@ -1322,7 +1322,7 @@ function renderGroups() {
       }
       li.innerHTML = `<div class="ci-body">
         <span class="ci-name">${esc(g.name)}</span>
-        <span class="ci-sub">${(g.members||[]).length} участников</span>
+        <span class="ci-sub">${groupMemberCount((g.members || []).length)}</span>
       </div>
       <div class="ci-badge" id="gbadge_${g.id}" style="display:none"></div>`;
       li.prepend(avaEl);
@@ -1346,6 +1346,8 @@ function renderGroups() {
       }
       const nameEl = li.querySelector('.ci-name');
       if (nameEl) nameEl.textContent = g.name;
+      const subEl = li.querySelector('.ci-sub');
+      if (subEl) subEl.textContent = groupMemberCount((g.members || []).length);
     }
     // Обновляем бейдж (и для новых и для существующих li)
     const badge2 = document.getElementById('gbadge_' + g.id) || li.querySelector('.ci-badge');
@@ -1487,6 +1489,42 @@ function gotoPrivate(friend) {
   if (window.innerWidth <= 768) closeSidebarMobile();
 }
 
+const groupPlurals = new Intl.PluralRules('ru');
+
+function groupMemberCount(count) {
+  const forms = { one: 'участник', few: 'участника', many: 'участников' };
+  return `${count} ${forms[groupPlurals.select(count)]}`;
+}
+
+function renderGroupHeader(group) {
+  roomName.textContent = group?.name || 'Группа';
+  roomSub.textContent = group ? groupMemberCount((group.members || []).length) : 'Группа';
+  if (group?.avatar) {
+    setAvatar(roomAvatar, group.name, group.avatar);
+  } else {
+    roomAvatar.innerHTML = '<i class="ti ti-users" style="font-size:14px"></i>';
+    roomAvatar.style.background = 'linear-gradient(135deg,var(--accent),var(--accent2))';
+  }
+  roomAvatar.style.borderRadius = '12px';
+  if (onlinePill) onlinePill.style.display = 'none';
+  roomAvatar.style.cursor = roomName.style.cursor = 'pointer';
+  roomAvatar.onclick = roomName.onclick = () => {
+    const latest = groups.find(g => g.id === group?.id);
+    if (latest) openGroupProfile(latest);
+  };
+  const edit = hdrRight.querySelector('.group-edit');
+  if (group?.creator !== currentUser) {
+    edit?.remove();
+  } else if (!edit) {
+    const button = document.createElement('button');
+    button.className = 'icon-btn group-edit';
+    button.title = 'Редактировать группу';
+    button.innerHTML = '<i class="ti ti-settings"></i>';
+    button.onclick = () => openGroupEdit(group.id);
+    hdrRight.prepend(button);
+  }
+}
+
 function gotoRoom(room) {
   if (currentRoom === room) return;
   stopAudioPlayers();
@@ -1521,27 +1559,8 @@ function gotoRoom(room) {
     roomName.onclick = () => openUserProfile(other);
   } else if (room.startsWith('group:')) {
     const g = groups.find(g => g.id === room.replace('group:', ''));
-    roomName.textContent = g?.name || 'Группа';
-    roomSub.textContent  = g ? `${(g.members||[]).length} участников` : 'Группа';
-    if (g?.avatar) {
-      setAvatar(roomAvatar, `group:${g.id}`, g.avatar);
-    } else {
-      roomAvatar.innerHTML = '<i class="ti ti-users" style="font-size:14px"></i>';
-      roomAvatar.style.backgroundImage = '';
-      roomAvatar.style.background = 'linear-gradient(135deg,var(--accent),var(--accent2))';
-    }
-    roomAvatar.style.borderRadius = '12px';
-    if (onlinePill) onlinePill.style.display = 'none';
-    // Клик по аватарке/названию → профиль группы
-    roomAvatar.style.cursor = 'pointer';
-    roomAvatar.onclick = () => g && openGroupProfile(g);
-    roomName.style.cursor = 'pointer';
-    roomName.onclick = () => g && openGroupProfile(g);
-    const isCreator = g?.creator === currentUser;
-    const editBtn = isCreator
-      ? `<button class="icon-btn" title="Редактировать группу" onclick="openGroupEdit('${g.id}')"><i class="ti ti-settings"></i></button>`
-      : '';
-    hdrRight.innerHTML = editBtn + callBtnsHtml;
+    hdrRight.innerHTML = callBtnsHtml;
+    renderGroupHeader(g);
   }
 
   socket.emit('join-room', room);
@@ -3427,23 +3446,61 @@ socket.on('group-created', () => {
   loadUserData();
 });
 
-// Обновление группы (название/аватарка)
-socket.on('group-updated', ({ groupId, name, avatar }) => {
-  const g = groups.find(g => g.id === groupId);
-  if (g) {
-    if (name   !== undefined) g.name   = name;
-    if (avatar !== undefined) g.avatar = avatar;
-  }
-  if (currentRoom === `group:${groupId}`) {
-    if (roomName && name)     roomName.textContent = name;
-    if (roomAvatar && avatar) setAvatar(roomAvatar, `group:${groupId}`, avatar);
-    else if (roomAvatar && name) roomAvatar.innerHTML = name.charAt(0).toUpperCase();
-  }
-  if (groupsList) groupsList._lastKey = '';
-  renderGroups();
-});
+let groupRevision = 0;
 
-socket.on('group-deleted', ({ groupId }) => {
+function syncGroupList(next, revision) {
+  if (!Array.isArray(next) || revision !== groupRevision) return;
+  const current = groups.find(group => currentRoom === `group:${group.id}`);
+  if (current) {
+    const updated = next.find(group => group.id === current.id);
+    if (updated) applyGroupUpdate({ groupId: current.id, ...updated });
+    else removeGroup({ groupId: current.id });
+  }
+  groups = next;
+  renderGroups();
+}
+
+function applyGroupUpdate({ groupId, name, avatar, members, creator }) {
+  const group = groups.find(g => g.id === groupId);
+  if (!group) return;
+  if (group.name === name && group.avatar === avatar && group.creator === creator &&
+      JSON.stringify(group.members) === JSON.stringify(members)) return;
+  groupRevision++;
+  if (name !== undefined) group.name = name;
+  if (avatar !== undefined) group.avatar = avatar;
+  if (members) group.members = members;
+  if (creator) group.creator = creator;
+
+  if (currentRoom === `group:${groupId}`) {
+    renderGroupHeader(group);
+    const modal = $('groupProfileModal');
+    if (modal?.classList.contains('open') && modal.dataset.groupId === groupId) openGroupProfile(group);
+  }
+  renderGroups();
+}
+
+socket.on('group-updated', applyGroupUpdate);
+
+async function updateGroup(body) {
+  let data;
+  try {
+    const response = await fetch('/api/update-group', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    data = await response.json();
+  } catch {
+    throw new Error('Ошибка соединения');
+  }
+  if (!data.success) throw new Error(data.error || 'Не удалось обновить группу');
+  if (data.group) applyGroupUpdate({ groupId: body.groupId, ...data.group });
+}
+
+function removeGroup({ groupId, left }) {
+  if (!groups.some(g => g.id === groupId) && currentRoom !== `group:${groupId}`) return;
+  if ($('groupProfileModal')?.dataset.groupId === groupId) closeGroupProfile();
+  groupRevision++;
+  groupUnreadCounts.delete(groupId);
   // Удаляем из локального массива
   groups = groups.filter(g => g.id !== groupId);
   // Если была открыта — переходим к первому другу или пустому экрану
@@ -3453,6 +3510,9 @@ socket.on('group-deleted', ({ groupId }) => {
     if (friends.length > 0) {
       gotoRoom(getRoomId(friends[0]));
     } else {
+      roomName.onclick = roomAvatar.onclick = null;
+      roomAvatar.replaceChildren();
+      roomAvatar.style.background = '';
       if (roomName)    roomName.textContent = 'Выберите чат';
       if (roomSub)     roomSub.textContent  = '';
       if (hdrRight)    hdrRight.innerHTML   = '';
@@ -3463,8 +3523,10 @@ socket.on('group-deleted', ({ groupId }) => {
   }
   if (groupsList) groupsList._lastKey = '';
   renderGroups();
-  toast('Группа удалена', 'info');
-});
+  toast(left ? 'Вы покинули группу' : 'Группа удалена', 'info');
+}
+
+socket.on('group-deleted', removeGroup);
 
 socket.on('avatar-updated', ({ username, avatar }) => {
   _setAvatar(username, avatar, undefined); // сохраняем в кэш
@@ -3595,7 +3657,7 @@ async function createGroup() {
 }
 
 // ── Редактирование группы (название + аватарка) ─────────────────────────
-function openGroupEdit(groupId) {
+function openGroupEdit(groupId, action) {
   const g = groups.find(g => g.id === groupId);
   if (!g || g.creator !== currentUser) { toast('Только создатель может редактировать группу', 'warning'); return; }
 
@@ -3616,7 +3678,7 @@ function openGroupEdit(groupId) {
     </div>
     <div class="field-wrap" style="margin-bottom:14px">
       <i class="ti ti-users field-ico"></i>
-      <input id="grpEditName" class="field" type="text" value="${esc(g.name)}" placeholder="Название группы…" maxlength="40"/>
+      <input id="grpEditName" class="field" type="text" value="${escapeHtml(g.name)}" placeholder="Название группы…" maxlength="60"/>
     </div>
     <div id="grpEditErr" class="login-err"></div>
     <div class="dlg-btns" style="flex-direction:column;gap:8px">
@@ -3629,7 +3691,7 @@ function openGroupEdit(groupId) {
 
   // Показываем текущую аватарку
   const avaEl = box.querySelector('#grpEditAva');
-  setAvatar(avaEl, `group:${groupId}`, g.avatar);
+  setAvatar(avaEl, g.name, g.avatar);
 
   ov.classList.add('open');
 
@@ -3640,20 +3702,22 @@ function openGroupEdit(groupId) {
     const file = avaInput.files[0];
     if (!file) return;
     const saveBtn = box.querySelector('#grpEditSave');
-    saveBtn.disabled = true;
+    box.querySelector('#grpEditErr').textContent = '';
+    saveBtn.disabled = avaInput.disabled = true;
     saveBtn.innerHTML = '<i class="ti ti-loader" style="animation:spin 1s linear infinite"></i>';
     try {
       const fd = new FormData();
       fd.append('file', file);
       const r = await fetch('/upload', { method: 'POST', body: fd });
       const d = await r.json();
-      if (d.url) {
-        newAvatarUrl = d.url;
-        setAvatar(avaEl, `group:${groupId}`, newAvatarUrl);
-        toast('Фото загружено', 'success');
-      }
-    } catch { toast('Ошибка загрузки фото', 'error'); }
-    saveBtn.disabled = false;
+      if (!d.url || (d.type && d.type !== 'image')) throw new Error();
+      newAvatarUrl = d.url;
+      setAvatar(avaEl, g.name, newAvatarUrl);
+    } catch {
+      if (avaInput.isConnected) box.querySelector('#grpEditErr').textContent = 'Ошибка загрузки фото';
+    }
+    avaInput.value = '';
+    saveBtn.disabled = avaInput.disabled = false;
     saveBtn.innerHTML = '<i class="ti ti-check"></i> Сохранить';
   });
 
@@ -3664,7 +3728,7 @@ function openGroupEdit(groupId) {
     const ok = await dialog({
       icon: 'ti-trash', iconType: 'error',
       title: 'Удалить группу?',
-      msg: `Группа «${g.name}» и вся история чата будет удалена для всех участников.`,
+      msg: `Группа «${escapeHtml(g.name)}» и вся история чата будет удалена для всех участников.`,
       ok: 'Удалить', cancel: 'Отмена', danger: true
     });
     if (!ok) return;
@@ -3676,7 +3740,7 @@ function openGroupEdit(groupId) {
       const d = await r.json();
       if (d.success) {
         ov.classList.remove('open');
-        toast(`Группа «${g.name}» удалена`, 'success');
+        toast(`Группа «${escapeHtml(g.name)}» удалена`, 'success');
       } else toast(d.error || 'Ошибка удаления', 'error');
     } catch { toast('Нет соединения', 'error'); }
   };
@@ -3690,30 +3754,31 @@ function openGroupEdit(groupId) {
     saveBtn.disabled = true;
     saveBtn.innerHTML = '<i class="ti ti-loader" style="animation:spin 1s linear infinite"></i>';
 
-    const body = { username: currentUser, groupId };
-    if (newName !== g.name) body.name = newName;
+    const body = { groupId };
+    if (newName !== nameInput.defaultValue) body.name = newName;
     if (newAvatarUrl !== undefined) body.avatar = newAvatarUrl;
 
     try {
-      const r = await fetch('/api/update-group', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      const d = await r.json();
-      if (d.success) {
-        ov.classList.remove('open');
-        toast('Группа обновлена', 'success');
-      } else {
-        errEl.textContent = d.error || 'Ошибка';
-        saveBtn.disabled = false;
-        saveBtn.innerHTML = '<i class="ti ti-check"></i> Сохранить';
-      }
-    } catch {
-      errEl.textContent = 'Нет соединения';
+      await updateGroup(body);
+      if (saveBtn.isConnected) ov.classList.remove('open');
+      toast('Группа обновлена', 'success');
+    } catch (error) {
+      errEl.textContent = error.message;
       saveBtn.disabled = false;
       saveBtn.innerHTML = '<i class="ti ti-check"></i> Сохранить';
     }
   };
+
+  const nameInput = box.querySelector('#grpEditName');
+  nameInput.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) box.querySelector('#grpEditSave').click();
+    if (event.key === 'Escape') box.querySelector('#grpEditCancel').click();
+  };
+  if (action === 'photo') avaInput.click();
+  if (action === 'name') {
+    nameInput.focus();
+    nameInput.select();
+  }
 }
 
 // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
@@ -6083,40 +6148,136 @@ function openGroupProfile(g) {
         </a>`).join('')}</div>`
     : `<div class="upm-empty"><i class="ti ti-files-off"></i><span>Нет файлов</span></div>`;
 
-  // Group avatar
-  let grpAvHtml;
-  if (g.avatar) {
-    grpAvHtml = `<div class="upm-avatar" style="background-image:url('${g.avatar}');background-size:cover;background-position:center;border-radius:20px;cursor:pointer" onclick="viewMedia('${g.avatar}','image')"></div>`;
-  } else {
-    grpAvHtml = `<div class="upm-avatar" style="background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:20px;display:flex;align-items:center;justify-content:center;font-size:32px;color:#fff"><i class="ti ti-users"></i></div>`;
-  }
-
+  const canEdit = g.creator === currentUser;
+  const activeTab = modal.classList.contains('open') && modal.dataset.groupId === g.id
+    ? modal.querySelector('.upm-tab.active')?.dataset.pane : null;
+  const scrollTop = modal.firstElementChild?.scrollTop || 0;
+  modal.dataset.groupId = g.id;
   modal.innerHTML = `
-    <div class="user-profile-modal">
-      <button class="upm-close" onclick="closeGroupProfile()"><i class="ti ti-x"></i></button>
-      ${grpAvHtml}
-      <div class="upm-name">${esc(g.name || 'Группа')}</div>
-      <div class="upm-username">${members.length} участников</div>
-      ${g.creator === currentUser ? `
-      <button class="upm-delete-chat-btn" onclick="confirmClearGroup('${esc(g.id)}','${esc(g.name||'')}')">
+    <div class="user-profile-modal" role="dialog" aria-modal="true" aria-labelledby="ugm-title">
+      <button class="upm-close" aria-label="Закрыть" onclick="closeGroupProfile()"><i class="ti ti-x"></i></button>
+      <div class="upm-group-photo">
+        ${g.avatar ? '<button class="upm-avatar" aria-label="Открыть фото группы"></button>'
+          : '<div class="upm-avatar"><i class="ti ti-users"></i></div>'}
+        ${canEdit ? `<button class="ava-cam upm-camera" title="Изменить фото группы" aria-label="Изменить фото группы">
+          <i class="ti ti-camera"></i></button>` : ''}
+      </div>
+      <div class="upm-group-title">
+        <div id="ugm-title" class="upm-name">${escapeHtml(g.name || 'Группа')}</div>
+        ${canEdit ? `<button class="upm-edit-name" title="Изменить название группы" aria-label="Изменить название группы">
+          <i class="ti ti-pencil"></i></button>` : ''}
+      </div>
+      <div class="upm-username">${groupMemberCount(members.length)}</div>
+      ${canEdit ? `
+      <button class="upm-delete-chat-btn upm-clear">
         <i class="ti ti-trash"></i> Очистить историю группы
       </button>` : ''}
 
       <div class="upm-tabs">
-        <button class="upm-tab active" onclick="upmGTab(this,'ugm-members')"><i class="ti ti-users"></i> Участники</button>
-        <button class="upm-tab" onclick="upmGTab(this,'ugm-photos')"><i class="ti ti-photo"></i> Фото</button>
-        <button class="upm-tab" onclick="upmGTab(this,'ugm-videos')"><i class="ti ti-video"></i> Видео</button>
-        <button class="upm-tab" onclick="upmGTab(this,'ugm-files')"><i class="ti ti-files"></i> Файлы</button>
+        <button class="upm-tab active" data-pane="ugm-members"><i class="ti ti-users"></i> Участники</button>
+        <button class="upm-tab" data-pane="ugm-photos"><i class="ti ti-photo"></i> Фото</button>
+        <button class="upm-tab" data-pane="ugm-videos"><i class="ti ti-video"></i> Видео</button>
+        <button class="upm-tab" data-pane="ugm-files"><i class="ti ti-files"></i> Файлы</button>
       </div>
-      <div id="ugm-members" class="upm-pane">${membersHtml}</div>
-      <div id="ugm-photos"  class="upm-pane" style="display:none">${imgGrid}</div>
-      <div id="ugm-videos"  class="upm-pane" style="display:none">${vidGrid}</div>
-      <div id="ugm-files"   class="upm-pane" style="display:none">${fileList}</div>
+      <div id="ugm-members" class="upm-pane">
+        ${canEdit ? `<button class="upm-add" aria-expanded="false" aria-controls="ugm-invite">
+          <i class="ti ti-user-plus"></i> Добавить участника
+        </button>
+        <form id="ugm-invite" hidden></form>` : ''}
+        ${membersHtml}
+      </div>
+      <div id="ugm-photos" class="upm-pane" style="display:none">${imgGrid}</div>
+      <div id="ugm-videos" class="upm-pane" style="display:none">${vidGrid}</div>
+      <div id="ugm-files" class="upm-pane" style="display:none">${fileList}</div>
+      <button class="upm-delete-chat-btn upm-leave"><i class="ti ti-logout"></i> Покинуть группу</button>
     </div>`;
 
+  if (g.avatar) {
+    const avatar = modal.querySelector('.upm-avatar');
+    setAvatar(avatar, g.name, g.avatar);
+    avatar.onclick = () => viewMedia(g.avatar, 'image');
+  }
+  if (canEdit) {
+    modal.querySelector('.upm-camera').onclick = () => openGroupEdit(g.id, 'photo');
+    modal.querySelector('.upm-edit-name').onclick = () => openGroupEdit(g.id, 'name');
+    modal.querySelector('.upm-clear').onclick = () => confirmClearGroup(g.id, g.name);
+    modal.querySelector('.upm-add').onclick = event => toggleGroupInvite(event.currentTarget, g);
+  }
+  modal.querySelector('.upm-leave').onclick = event => confirmLeaveGroup(event.currentTarget, g);
+  modal.querySelectorAll('.upm-tab').forEach(tab => {
+    tab.onclick = () => upmGTab(tab, tab.dataset.pane);
+    if (tab.dataset.pane === activeTab) tab.click();
+  });
   modal.classList.add('open');
+  if (activeTab) modal.firstElementChild.scrollTop = scrollTop;
 }
 
+function toggleGroupInvite(button, group) {
+  const form = $('ugm-invite');
+  form.hidden = !form.hidden;
+  button.setAttribute('aria-expanded', String(!form.hidden));
+  if (form.hidden) return;
+
+  const available = friends.filter(friend => friend !== currentUser && !(group.members || []).includes(friend));
+  if (!available.length) {
+    form.textContent = 'Нет друзей, которых можно добавить';
+    return;
+  }
+  form.innerHTML = `
+    <select class="field" aria-label="Выберите друга" required>
+      <option value="" disabled selected>Выберите друга</option>
+    </select>
+    <button class="btn-primary" type="submit">Добавить</button>`;
+  const select = form.querySelector('select');
+  for (const friend of available) {
+    const nick = userNicknames[friend];
+    select.add(new Option(nick && nick !== friend ? `${nick} (@${friend})` : friend, friend));
+  }
+  select.focus();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const submit = form.querySelector('button');
+    if (submit.disabled || !select.value) return;
+    submit.disabled = button.disabled = true;
+    try {
+      await updateGroup({ groupId: group.id, addMember: select.value });
+      toast('Участник добавлен', 'success');
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      submit.disabled = button.disabled = false;
+    }
+  };
+}
+
+async function confirmLeaveGroup(button, group) {
+  const successor = (group.members || []).find(member => member !== currentUser && !isHumanBotUser(member));
+  let msg = `Вы перестанете получать сообщения из группы «${group.name}».`;
+  if (!successor) {
+    msg = 'После вашего выхода группа закроется, а история станет недоступна.';
+  } else if (group.creator === currentUser) {
+    msg += ` Права создателя перейдут к @${successor}.`;
+  }
+  const confirmed = await dialog({
+    icon: 'ti-logout', iconType: 'error', title: 'Покинуть группу?',
+    msg: escapeHtml(msg), ok: 'Покинуть', cancel: 'Отмена', danger: true
+  });
+  if (!confirmed || !button.isConnected) return;
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/leave-group', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId: group.id })
+    });
+    const data = await response.json();
+    if (data.success) removeGroup({ groupId: group.id, left: true });
+    else toast(data.error || 'Не удалось покинуть группу', 'error');
+  } catch {
+    toast('Ошибка соединения', 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
 
 async function confirmClearGroup(groupId, groupName) {
   closeGroupProfile();
@@ -9364,6 +9525,7 @@ let _lastFriendsHash = '';
 let _lastReqsHash    = '';
 let _lastSentReqsHash = '';
 setInterval(async () => {
+  const revision = groupRevision;
   if (!currentUser) return;
   try {
     const r = await fetch('/api/get-user-data', {
@@ -9396,7 +9558,7 @@ setInterval(async () => {
       sentFriendRequests = d.sentFriendRequests || [];
       renderRequests();
     }
-    groups = d.groups || [];
+    syncGroupList(d.groups, revision);
   } catch {}
 }, 8000);
 // Keep-alive ping every 5s

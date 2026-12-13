@@ -7911,88 +7911,105 @@ app.post('/api/create-group', requireAuth, async (req, res) => {
   res.json({ success: true, groupId });
 });
 
-// Обновить название группы (только создатель)
-app.post('/api/update-group', requireAuth, async (req, res) => {
-  const { groupId, name, avatar } = req.body;
-  const username = req.user.username;
-  if (!username || !groupId) return res.status(400).json({ error: 'Нет данных' });
+// У каждого участника хранится копия группы. Меняем их вместе и рассылаем
+// новый состав только после записи, в том числе во все вкладки пользователя.
+const pendingGroupChanges = new Set();
 
-  const requesterGroup = getGroupForUser(username, groupId);
-  if (!requesterGroup) return res.status(404).json({ error: 'Group not found' });
-  if (requesterGroup.creator !== username) return res.status(403).json({ error: 'Only creator can edit group' });
-  const nextName = name !== undefined ? String(name).trim().slice(0, 60) : undefined;
-  const nextAvatar = avatar !== undefined ? sanitizeAvatarUrl(avatar) : undefined;
-  if (avatar && !nextAvatar) return res.status(400).json({ error: 'Bad avatar URL' });
-
-  let updated = false;
-  let groupData = null;
-
-  // Обновляем группу у всех её участников
-  for (const [uname, userData] of users.entries()) {
-    if (!userData.groups) continue;
-    const idx = userData.groups.findIndex(g => g.id === groupId);
-    if (idx === -1) continue;
-
-    // Проверяем что редактор — создатель
-    if (userData.groups[idx].creator !== username && uname === username) {
-      return res.status(403).json({ error: 'Только создатель может редактировать группу' });
+async function saveGroupChange(res, previous, group, { added, left } = {}) {
+  const groupId = previous.id;
+  if (pendingGroupChanges.has(groupId)) {
+    return res.status(409).json({ error: 'Группа обновляется. Повторите попытку.' });
+  }
+  pendingGroupChanges.add(groupId);
+  const members = new Set(group?.members);
+  const changes = [];
+  try {
+    for (const [username, user] of users) {
+      const index = user.groups?.findIndex(g => g.id === groupId) ?? -1;
+      if (index === -1 && username !== added) continue;
+      changes.push({ user, index, oldGroup: user.groups?.[index] });
+      if (index === -1) {
+        user.groups ??= [];
+        user.groups.push(group);
+      } else if (members.has(username)) {
+        user.groups[index] = group;
+      } else {
+        user.groups.splice(index, 1);
+      }
     }
 
-    if (nextName !== undefined)   userData.groups[idx].name   = nextName;
-    if (avatar !== undefined) userData.groups[idx].avatar = nextAvatar || null;
-    groupData = userData.groups[idx];
-    users.set(uname, userData);
-    updated = true;
+    if (!await saveUsers()) {
+      for (const { user, index, oldGroup } of changes) {
+        const current = user.groups.findIndex(g => g.id === groupId);
+        if (current !== -1) user.groups.splice(current, 1);
+        if (oldGroup) user.groups.splice(index, 0, oldGroup);
+      }
+      return res.status(503).json({ error: 'Не удалось сохранить изменения группы' });
+    }
+
+    const removed = new Set(previous.members.filter(name => !members.has(name)));
+    for (const [sid, { username }] of onlineUsers) {
+      if (removed.has(username)) {
+        io.in(sid).socketsLeave(`group:${groupId}`);
+        io.to(sid).emit('group-deleted', { groupId, left: username === left });
+      } else if (members.has(username)) {
+        const event = username === added ? 'group-created' : 'group-updated';
+        io.to(sid).emit(event, { groupId, ...group });
+      }
+    }
+    res.json(group && !left ? { success: true, group } : { success: true });
+  } finally {
+    pendingGroupChanges.delete(groupId);
   }
+}
 
-  if (!updated) return res.status(404).json({ error: 'Группа не найдена' });
-  await saveUsers();
+app.post('/api/update-group', requireAuth, async (req, res) => {
+  const { groupId, name, avatar, addMember } = req.body;
+  const username = req.user.username;
+  const previous = getGroupForUser(username, groupId);
+  if (!previous) return res.status(404).json({ error: 'Группа не найдена' });
+  if (previous.creator !== username) return res.status(403).json({ error: 'Только создатель может редактировать группу' });
 
-  // Оповещаем всех участников
-  if (groupData) {
-    groupData.members.forEach(m => {
-      const sid = userSockets.get(m);
-      if (sid) io.to(sid).emit('group-updated', { groupId, name: groupData.name, avatar: groupData.avatar });
-    });
+  const members = previous.members.filter(member => getGroupForUser(member, groupId));
+  const group = { ...previous, members };
+  if (name !== undefined) {
+    group.name = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+    if (!group.name) return res.status(400).json({ error: 'Введите название группы' });
   }
-
-  res.json({ success: true });
+  if (avatar !== undefined) {
+    group.avatar = sanitizeAvatarUrl(avatar) || null;
+    if (avatar && !group.avatar) return res.status(400).json({ error: 'Некорректная ссылка на аватар' });
+  }
+  let added;
+  if (addMember !== undefined && !group.members.includes(addMember)) {
+    const friends = users.get(username).friends || [];
+    if (!users.has(addMember) || !(friends.includes(addMember) || isHumanBotUsername(addMember))) {
+      return res.status(400).json({ error: 'Выберите участника из списка друзей' });
+    }
+    added = addMember;
+    group.members = [...group.members, added];
+  }
+  return saveGroupChange(res, previous, group, { added });
 });
 
-// Удалить группу (только создатель)
+app.post('/api/leave-group', requireAuth, async (req, res) => {
+  const { groupId } = req.body;
+  const username = req.user.username;
+  const previous = getGroupForUser(username, groupId);
+  if (!previous) return res.status(404).json({ error: 'Группа не найдена' });
+
+  const members = previous.members.filter(member => member !== username && getGroupForUser(member, groupId));
+  const creator = members.includes(previous.creator) ? previous.creator : members.find(member => !isHumanBotUsername(member));
+  const group = creator ? { ...previous, creator, members } : null;
+  return saveGroupChange(res, previous, group, { left: username });
+});
+
 app.post('/api/delete-group', requireAuth, async (req, res) => {
   const { groupId } = req.body;
   const username = req.user.username;
-  if (!username || !groupId) return res.status(400).json({ error: 'Нет данных' });
-
-  let members = [];
-  let isCreator = false;
-
-  // Удаляем группу у всех участников
-  for (const [uname, userData] of users.entries()) {
-    if (!userData.groups) continue;
-    const idx = userData.groups.findIndex(g => g.id === groupId);
-    if (idx === -1) continue;
-    if (userData.groups[idx].creator === username) isCreator = true;
-    if (uname === username && userData.groups[idx].creator !== username) {
-      return res.status(403).json({ error: 'Только создатель может удалить группу' });
-    }
-    if (members.length === 0) members = userData.groups[idx].members || [];
-    userData.groups.splice(idx, 1);
-    users.set(uname, userData);
-  }
-
-  if (!isCreator) return res.status(403).json({ error: 'Только создатель может удалить группу' });
-
-  await saveUsers();
-
-  // Оповещаем всех участников
-  members.forEach(m => {
-    const sid = userSockets.get(m);
-    if (sid) io.to(sid).emit('group-deleted', { groupId });
-  });
-
-  res.json({ success: true });
+  const group = getGroupForUser(username, groupId);
+  if (!group || group.creator !== username) return res.status(403).json({ error: 'Только создатель может удалить группу' });
+  return saveGroupChange(res, group, null);
 });
 const HISTORY_FILE = 'history.json';
 const MAX_HISTORY = 2000;
