@@ -28,7 +28,7 @@ function buildCustomVideoPlayer(src) {
 
   const badge = document.createElement('div');
   badge.className = 'cvp-badge';
-  badge.innerHTML = `<i class="ti ti-video"></i><span class="cvp-badge-dur">вЂ”</span>`;
+  badge.innerHTML = `<i class="ti ti-video"></i><span class="cvp-badge-dur">—</span>`;
   wrap.appendChild(badge);
 
   const bar = document.createElement('div');
@@ -58,9 +58,12 @@ function buildCustomVideoPlayer(src) {
 
   const speedBtn = document.createElement('button');
   speedBtn.className = 'cvp-btn cvp-speed-btn';
-  speedBtn.textContent = '1Г—';
   const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
-  let speedIdx = 2;
+  const syncSpeed = () => {
+    speedBtn.textContent = vid.playbackRate + 'x';
+  };
+  syncSpeed();
+  vid.addEventListener('ratechange', syncSpeed);
 
   const volWrap = document.createElement('div');
   volWrap.className = 'cvp-vol-wrap';
@@ -168,9 +171,8 @@ function buildCustomVideoPlayer(src) {
 
   speedBtn.addEventListener('click', e => {
     e.stopPropagation();
-    speedIdx = (speedIdx + 1) % speeds.length;
-    vid.playbackRate = speeds[speedIdx];
-    speedBtn.textContent = speeds[speedIdx] + 'Г—';
+    const next = (speeds.indexOf(vid.playbackRate) + 1) % speeds.length;
+    vid.playbackRate = speeds[next];
   });
 
   const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement;

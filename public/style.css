@@ -994,6 +994,7 @@ option { background: var(--surface2); color: var(--text); }
 .cvp-big-play-btn i { font-size: 22px; color: #fff; margin-left: 3px; }
 
 .cvp-bar {
+  container-type: inline-size;
   position: absolute; bottom: 0; left: 0; right: 0;
   padding: 6px 10px 8px;
   background: linear-gradient(transparent, rgba(0,0,0,.74));
@@ -1046,8 +1047,9 @@ option { background: var(--surface2); color: var(--text); }
 }
 .cvp-spacer { flex: 1; }
 
-.cvp-vol-wrap { display: flex; align-items: center; gap: 4px; }
+.cvp-vol-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .cvp-vol-slider {
+  min-width: 0;
   -webkit-appearance: none; appearance: none;
   width: 60px; height: 4px;
   border-radius: 99px; background: rgba(255,255,255,.25);
@@ -1064,10 +1066,25 @@ option { background: var(--surface2); color: var(--text); }
   background: #fff; border: none; cursor: pointer;
 }
 .cvp-speed-btn {
+  min-width: 42px; white-space: nowrap;
   font-size: 11px !important; font-weight: 700;
   letter-spacing: -.3px; padding: 3px 6px;
   background: rgba(255,255,255,.1); border-radius: 5px;
   color: rgba(255,255,255,.9);
+}
+/* В узком плеере время занимает отдельную строку над кнопками. */
+@container (max-width: 280px) {
+  .cvp-controls {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+  .cvp-time {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    text-align: center;
+  }
+  .cvp-spacer { display: none; }
+  .cvp-vol-slider { flex: 1; }
 }
 .cvp-badge {
   position: absolute; top: 8px; left: 8px;

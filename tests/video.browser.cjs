@@ -87,6 +87,26 @@ async function geometry(player) {
   });
 }
 
+async function checkControls(player) {
+  const speed = player.locator('.cvp-speed-btn');
+  assert.equal(await speed.textContent(), '1x');
+  for (const rate of [1.25, 1.5, 2, 0.5, 0.75, 1]) {
+    await speed.click();
+    await player.getByText(rate + 'x', { exact: true }).waitFor();
+    assert.equal(await player.locator('video').evaluate(video => video.playbackRate), rate);
+    const clipped = await player.evaluate(wrap => {
+      const bounds = wrap.getBoundingClientRect();
+      const controls = wrap.querySelectorAll('.cvp-controls button, .cvp-vol-slider, .cvp-time');
+      return [...controls].filter(control => {
+        const rect = control.getBoundingClientRect();
+        return !rect.width || !rect.height || rect.left < bounds.left || rect.right > bounds.right ||
+          rect.top < bounds.top || rect.bottom > bounds.bottom;
+      }).map(control => control.className);
+    });
+    assert.deepEqual(clipped, [], 'All video controls must fit at ' + rate + 'x');
+  }
+}
+
 async function checkFullscreen(browser, fixture, mobile) {
   const context = await browser.newContext({ serviceWorkers: 'block', locale: 'ru-RU',
     viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 960 }, isMobile: mobile, hasTouch: mobile });
@@ -113,6 +133,7 @@ async function checkFullscreen(browser, fixture, mobile) {
       }));
       await page.waitForFunction(() => [...document.querySelectorAll('.msg-row')].every(row =>
         !row.getAnimations().some(animation => animation.playState === 'running')));
+      await checkControls(player);
       const inline = await geometry(player);
       assert.ok(inline.video.width > 100 && inline.video.height > 100, 'Inline video must have usable dimensions');
       const play = player.locator('.cvp-controls > button').first();
