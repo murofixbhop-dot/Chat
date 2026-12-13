@@ -1996,10 +1996,16 @@ kbd { background: var(--surface3); border: 1px solid var(--border2); border-radi
 .msg-file-size { font-size: 11px; opacity: .6; }
 
 /* Image — rounded with overlay */
-.msg-img-wrap { position: relative; display: inline-block; max-width: 100%; margin-top: 2px; }
+.msg-img-wrap {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  max-width: 288px;
+  margin-top: 2px;
+}
 .msg-img {
   display: block;
-  max-width: min(100%, 288px);
+  max-width: 100%;
   max-height: 240px;
   margin-top: 6px;
   border-radius: 12px;
