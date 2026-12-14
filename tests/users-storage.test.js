@@ -18,7 +18,7 @@ const passwordHelpers = source.slice(source.indexOf('function cleanUsername('), 
 const plain = value => JSON.parse(JSON.stringify(value));
 const nextTurn = () => new Promise(setImmediate);
 
-function fixture({ store = { users: {} }, read, write, r2 = false } = {}) {
+function fixture({ store = { users: {} }, read, write, r2 = false, sendVerifyEmail = async () => {} } = {}) {
   const writes = [], timers = [], logs = [], routes = new Map();
   let reads = 0, healthChecks = 0;
   const context = vm.createContext({
@@ -52,7 +52,7 @@ function fixture({ store = { users: {} }, read, write, r2 = false } = {}) {
     app: { post(route, handler) { routes.set(route, handler); } },
     enforceRateLimit: () => true, isHumanBotUsername: () => false,
     setSessionCookie(_req, res, username) { res.cookies.push(username); },
-    setCsrfCookie: () => 'isolated-csrf', sendVerifyEmail: async () => {},
+    setCsrfCookie: () => 'isolated-csrf', sendVerifyEmail,
   });
   vm.runInContext(passwordHelpers + persistence + login + `
     globalThis.api = {
@@ -67,16 +67,16 @@ function fixture({ store = { users: {} }, read, write, r2 = false } = {}) {
     };
   `, context);
   return {
-    api: context.api, writes, timers, logs, store,
+    api: context.api, writes, timers, logs, store, emailVerifyCodes: context.emailVerifyCodes,
     get reads() { return reads; }, get healthChecks() { return healthChecks; },
-    async auth(username, mode = 'register', password = 'account-test-password') {
+    async auth(username, mode = 'register', password = 'account-test-password', email) {
       const res = { statusCode: 200, cookies: [], headers: {},
         status(code) { this.statusCode = code; return this; },
         json(data) { this.body = plain(data); return this; },
         set(name, value) { this.headers[name] = value; return this; },
         setHeader(name, value) { this.headers[name] = value; return this; }
       };
-      await routes.get('/api/login')({ body: { username, password, mode }, headers: {} }, res);
+      await routes.get('/api/login')({ body: { username, password, mode, email }, headers: {} }, res);
       return res;
     }
   };
@@ -255,4 +255,35 @@ test('R2 account loading reads the signed URL rather than the B2 provider', asyn
   assert.equal(await f.api.loadUsers(), true);
   assert.equal(f.api.get('r2_user').nickname, 'R2');
   assert.equal(f.reads, 1);
+});
+
+test('registration reports rejected email without losing the account or accepting an unsent code', async () => {
+  const email = 'recipient@example.test';
+  const f = fixture({ sendVerifyEmail: async () => { throw new Error('Brevo 401'); } });
+  await f.api.loadUsers();
+  const result = await f.auth('mail_rejected', 'register', undefined, email);
+  assert.equal(result.body.success, true);
+  assert.equal(result.body.emailSendFailed, true);
+  assert.equal(result.body.needsEmailVerify, false);
+  assert.equal(f.emailVerifyCodes.has('mail_rejected'), false);
+  assert.equal((await f.auth('mail_rejected', 'login')).body.success, true);
+});
+
+test('registration waits for the provider before activating the verification code', async () => {
+  const email = 'recipient@example.test';
+  let accept, sent;
+  const f = fixture({ sendVerifyEmail: (to, code) => new Promise(resolve => {
+    sent = { to, code };
+    accept = resolve;
+  }) });
+  await f.api.loadUsers();
+  const pending = f.auth('mail_ok', 'register', undefined, email);
+  await nextTurn();
+  assert.equal(sent.to, email);
+  assert.equal(f.emailVerifyCodes.has('mail_ok'), false);
+  accept();
+  const result = await pending;
+  assert.equal(result.body.needsEmailVerify, true);
+  assert.equal(result.body.emailSendFailed, false);
+  assert.equal(f.emailVerifyCodes.get('mail_ok').code, sent.code);
 });

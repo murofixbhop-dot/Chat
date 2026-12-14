@@ -697,9 +697,8 @@ async function doLogin() {
       localStorage.removeItem('aura_pass');
       if (d.isNew) {
         toast(`Добро пожаловать, ${d.user.username}!`, 'success');
-        if (d.needsEmailVerify) {
-          const emailVal = $('loginEmailInput')?.value?.trim();
-          setTimeout(() => openEmailVerifyModal(emailVal || '', 'register'), 500);
+        if (d.needsEmailVerify || d.emailSendFailed) {
+          setTimeout(() => openEmailVerifyModal(email, d.emailSendFailed), 500);
         }
       }
       // Reset register mode
@@ -3976,7 +3975,7 @@ async function saveRecoveryEmail() {
     const d = await r.json();
     if (d.success && d.needsVerify) {
       toast(d.message || 'Код отправлен', 'info');
-      openEmailVerifyModal(email, 'email');
+      openEmailVerifyModal(email);
     } else if (d.success) {
       userData.recoveryEmail = email;
       toast('Email сохранён', 'success');
@@ -3990,21 +3989,24 @@ async function saveRecoveryEmail() {
 }
 
 // ── Email verify modal (общий для настроек и регистрации) ──────────────────
-let _verifyContext = 'email'; // 'email' | 'register'
+let _verifyContext = null;
 
-function openEmailVerifyModal(email, context = 'email') {
-  _verifyContext = context;
-  const m = $('emailVerifyModal');
-  if (!m) return;
-  const hint = $('evHint');
-  if (hint) hint.textContent = `Код отправлен на ${email}`;
-  document.querySelectorAll('.ev-digit').forEach(d => { d.value = ''; });
-  $('evErr').textContent = '';
-  m.classList.add('open');
-  setTimeout(() => document.querySelector('.ev-digit')?.focus(), 80);
+function openEmailVerifyModal(email, sendFailed = false) {
+  const modal = $('emailVerifyModal');
+  if (!modal) return;
+  _verifyContext = { email };
+  $('evHint').textContent = sendFailed ? `Аккаунт создан. Подтверди адрес ${email}.` : `Код отправлен на ${email}`;
+  $('evErr').textContent = sendFailed ? 'Не удалось отправить код. Попробуй ещё раз.' : '';
+  modal.querySelector('.code-inputs').classList.toggle('hidden', sendFailed);
+  $('evConfirmBtn').classList.toggle('hidden', sendFailed);
+  modal.querySelectorAll('.ev-digit').forEach(d => { d.value = ''; });
+  modal.classList.add('open');
+  const target = modal.querySelector(sendFailed ? '.btn-ghost' : '.ev-digit');
+  setTimeout(() => target?.focus(), 80);
 }
 
 function closeEmailVerifyModal() {
+  _verifyContext = null;
   $('emailVerifyModal')?.classList.remove('open');
 }
 
@@ -5869,21 +5871,29 @@ async function aiClearHistory() {
 }
 
 async function resendEmailVerify() {
-  const email = $('stRecoveryEmail')?.value?.trim() || userData.recoveryEmail;
-  if (!email) { toast('Введите email сначала', 'warning'); return; }
+  const context = _verifyContext;
   const btn = document.querySelector('#emailVerifyModal .btn-ghost');
-  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader" style="animation:spin 1s linear infinite"></i>'; }
+  if (!context?.email || !btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.innerHTML = '<i class="ti ti-loader" style="animation:spin 1s linear infinite"></i>';
   try {
     const r = await fetch('/api/update-recovery-email', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: currentUser, email })
+      body: JSON.stringify({ username: currentUser, email: context.email })
     });
     const d = await r.json();
-    if (d.success) toast('Код отправлен повторно', 'info');
-    else toast(d.error || 'Ошибка', 'error');
-  } catch { toast('Нет соединения', 'error'); }
-  finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-refresh"></i> Отправить снова'; }
+    if (context !== _verifyContext) return;
+    if (r.ok && d.success && d.needsVerify) {
+      openEmailVerifyModal(context.email);
+      toast('Код отправлен повторно', 'info');
+    } else {
+      $('evErr').textContent = d.error || 'Не удалось отправить код. Попробуй ещё раз.';
+    }
+  } catch {
+    if (context === _verifyContext) $('evErr').textContent = 'Нет соединения. Попробуй ещё раз.';
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="ti ti-refresh"></i> Отправить снова';
   }
 }
 

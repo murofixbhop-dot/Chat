@@ -2498,147 +2498,9 @@ function emitToGroupMembers(groupId, event, payload) {
   }
 }
 
-// в”Ђв”Ђ EMAIL С‡РµСЂРµР· Resend (resend.com) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-// Бесплатно: 3000 писем/мес, регистрация за 1 мин на https://resend.com
-// Укажи ключ в .env: RESEND_API_KEY=re_xxxxxxxxxxxx
-// И подтверждённый домен: RESEND_FROM=noreply@твой-домен.com
-// Если домена нет — используй: onboarding@resend.dev (только для теста)
-
-async function sendRecoveryEmail(to, code) {
-  const BREVO_KEY  = process.env.BREVO_API_KEY;
-  const GMAIL_USER = process.env.GMAIL_USER;
-  const GMAIL_PASS = process.env.GMAIL_PASS;
-
-  const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/></head>
-<body style="margin:0;padding:0;background:#f4f4f8;font-family:Arial,sans-serif">
-<table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f8;padding:40px 0">
-<tr><td align="center">
-<table width="420" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.10)">
-<tr><td style="background:linear-gradient(135deg,#6366f1,#8b5cf6);padding:36px 40px 28px;text-align:center">
-  <h1 style="margin:0;color:#fff;font-size:22px;font-weight:700">Aura Messenger</h1>
-  <p style="margin:6px 0 0;color:rgba(255,255,255,.75);font-size:14px">Восстановление пароля</p>
-</td></tr>
-<tr><td style="padding:36px 40px">
-  <p style="margin:0 0 8px;font-size:16px;font-weight:600;color:#1a1a2e">Твой код подтверждения</p>
-  <p style="margin:0 0 28px;font-size:14px;color:#6b7280;line-height:1.6">Используй этот код для сброса пароля. Действует <strong style="color:#374151">15 минут</strong>.</p>
-  <div style="background:#f8f7ff;border:2px solid #e0e0ff;border-radius:14px;padding:28px 20px;text-align:center;margin-bottom:28px">
-    <div style="font-size:42px;font-weight:800;letter-spacing:14px;color:#6366f1;font-family:monospace;padding-left:14px">${code}</div>
-  </div>
-  <p style="margin:0;font-size:13px;color:#9ca3af">Если ты не запрашивал(а) сброс — просто проигнорируй это письмо.</p>
-</td></tr>
-<tr><td style="background:#f9fafb;padding:20px 40px;border-top:1px solid #f0f0f0;text-align:center">
-  <p style="margin:0;font-size:12px;color:#9ca3af">В© 2026 Aura Messenger</p>
-</td></tr>
-</table></td></tr></table>
-</body></html>`;
-
-  // ── Способ 1: Brevo (ex-Sendinblue) — бесплатно 300 писем/день, домен не нужен
-  const BREVO_FROM = process.env.BREVO_FROM; // твой email из Brevo аккаунта
-
-  if (BREVO_KEY) {
-    if (!BREVO_FROM) {
-      console.error('📧 BREVO_FROM не задан в .env! Укажи email с которым регался в Brevo.');
-      throw new Error('BREVO_FROM не задан');
-    }
-    try {
-      const resp = await axios.post('https://api.brevo.com/v3/smtp/email', {
-        sender:  { name: 'Aura Messenger', email: BREVO_FROM },
-        to:      [{ email: to }],
-        subject: 'Код восстановления — Aura Messenger',
-        htmlContent: html,
-        textContent: `Код восстановления Aura Messenger: ${code}\nДействует 15 минут.`,
-      }, {
-        headers: {
-          'api-key':      BREVO_KEY,
-          'Content-Type': 'application/json',
-          'Accept':       'application/json',
-        },
-        timeout: 10000,
-      });
-      console.log('📧 Email отправлен через Brevo, messageId:', resp.data?.messageId);
-      return;
-    } catch (err) {
-      const msg = err.response?.data?.message || err.message;
-      console.error('📧 Brevo ошибка:', msg);
-      throw new Error(msg);
-    }
-  }
-
-  // ── Способ 2: Gmail SMTP (запасной)
-  if (GMAIL_USER && GMAIL_PASS) {
-    try {
-      const nodemailer = require('nodemailer');
-      const t = nodemailer.createTransport({ service: 'gmail', auth: { user: GMAIL_USER, pass: GMAIL_PASS } });
-      await t.sendMail({ from: `"Aura Messenger" <${GMAIL_USER}>`, to, subject: 'Код восстановления — Aura Messenger', html, text: `Код: ${code}. Действует 15 минут.` });
-      console.log('📧 Email отправлен через Gmail:', to);
-      return;
-    } catch (err) {
-      console.error('📧 Gmail ошибка:', err.message);
-      throw new Error(err.message);
-    }
-  }
-
-  // ── Dev режим — код в консоли
-  console.log(`\nрџ“§ в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ`);
-  console.log(`📧 Email не настроен. Код для ${to}: [ ${code} ]`);
-  console.log(`📧 Добавь в .env: BREVO_API_KEY=xkeysib-xxx`);
-  console.log(`рџ“§ в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ\n`);
-}
-
-async function sendVerifyEmail(to, code) {
-  const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/></head>
-<body style="margin:0;padding:0;background:#f4f4f8;font-family:Arial,sans-serif">
-<table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f8;padding:40px 0">
-<tr><td align="center">
-<table width="420" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.10)">
-<tr><td style="background:linear-gradient(135deg,#6366f1,#8b5cf6);padding:36px 40px 28px;text-align:center">
-  <h1 style="margin:0;color:#fff;font-size:22px;font-weight:700">Aura Messenger</h1>
-  <p style="margin:6px 0 0;color:rgba(255,255,255,.75);font-size:14px">Подтверждение email</p>
-</td></tr>
-<tr><td style="padding:36px 40px">
-  <p style="margin:0 0 8px;font-size:16px;font-weight:600;color:#1a1a2e">Подтверди свой email</p>
-  <p style="margin:0 0 28px;font-size:14px;color:#6b7280;line-height:1.6">Введи этот код в приложении. Действует <strong style="color:#374151">15 минут</strong>.</p>
-  <div style="background:#f8f7ff;border:2px solid #e0e0ff;border-radius:14px;padding:28px 20px;text-align:center;margin-bottom:28px">
-    <div style="font-size:42px;font-weight:800;letter-spacing:14px;color:#6366f1;font-family:monospace;padding-left:14px">${code}</div>
-  </div>
-  <p style="margin:0;font-size:13px;color:#9ca3af">Если ты не добавлял(а) этот email — просто проигнорируй письмо.</p>
-</td></tr>
-<tr><td style="background:#f9fafb;padding:20px 40px;border-top:1px solid #f0f0f0;text-align:center">
-  <p style="margin:0;font-size:12px;color:#9ca3af">В© 2026 Aura Messenger</p>
-</td></tr>
-</table></td></tr></table>
-</body></html>`;
-
-  const BREVO_KEY  = process.env.BREVO_API_KEY;
-  const BREVO_FROM = process.env.BREVO_FROM;
-  const GMAIL_USER = process.env.GMAIL_USER;
-  const GMAIL_PASS = process.env.GMAIL_PASS;
-
-  if (BREVO_KEY && BREVO_FROM) {
-    const resp = await axios.post('https://api.brevo.com/v3/smtp/email', {
-      sender:      { name: 'Aura Messenger', email: BREVO_FROM },
-      to:          [{ email: to }],
-      subject:     'Подтверждение email — Aura Messenger',
-      htmlContent: html,
-      textContent: `Код подтверждения email Aura: ${code}\nДействует 15 минут.`,
-    }, {
-      headers: { 'api-key': BREVO_KEY, 'Content-Type': 'application/json' },
-      timeout: 10000,
-    });
-    console.log('📧 Verify email отправлен через Brevo:', resp.data?.messageId);
-    return;
-  }
-  if (GMAIL_USER && GMAIL_PASS) {
-    const nodemailer = require('nodemailer');
-    const t = nodemailer.createTransport({ service: 'gmail', auth: { user: GMAIL_USER, pass: GMAIL_PASS } });
-    await t.sendMail({ from: `"Aura Messenger" <${GMAIL_USER}>`, to, subject: 'Подтверждение email — Aura Messenger', html, text: `Код: ${code}` });
-    console.log('📧 Verify email отправлен через Gmail:', to);
-    return;
-  }
-  console.log(`📧 [Dev] Код подтверждения для ${to}: [ ${code} ]`);
-}
+const { sendRecoveryEmail, sendVerifyEmail } = require('./server/email')({
+  env: process.env, axios, logger: console, require
+});
 
 // ========== USERS PERSISTENCE ==========
 let usersLoadPromise = null;
@@ -7327,104 +7189,27 @@ app.post('/api/login', async (req, res) => {
     pendingRegistrations.delete(authName);
   }
 
+  let emailSendFailed = false;
   if (email) {
     const code = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiry = Date.now() + 15 * 60 * 1000;
-    emailVerifyCodes.set(authName, { code, expiry, pendingEmail: email, attempts: 0 });
-    sendVerifyEmail(email, code).catch(e => console.warn('Verify email send failed:', e.message));
+    try {
+      await sendVerifyEmail(email, code);
+      emailVerifyCodes.set(authName, { code, expiry: Date.now() + 15 * 60 * 1000, pendingEmail: email, attempts: 0 });
+    } catch (err) {
+      emailSendFailed = true;
+      console.warn('Verify email send failed:', err.message);
+    }
   }
-
   setSessionCookie(req, res, authName);
   const csrfToken = setCsrfCookie(req, res);
   return res.json({
     success: true,
     csrfToken,
     isNew: true,
-    needsEmailVerify: !!email,
+    needsEmailVerify: !!email && !emailSendFailed,
+    emailSendFailed,
     user: userPublicPayload(authName, newUser)
   });
-  if (!username || username.trim() === '') {
-    return res.status(400).json({ error: 'Имя не может быть пустым' });
-  }
-  if (!password || password.trim().length < 8) {
-    return res.status(400).json({ error: 'Пароль должен быть не менее 8 символов' });
-  }
-  const cleanName = username.trim();
-  const pwHash = hashPassword(password.trim());
-
-  if (isHumanBotUsername(cleanName)) {
-    return res.status(403).json({ error: 'Этот аккаунт управляется Aura.' });
-  }
-
-  if (users.has(cleanName)) {
-    const userData = users.get(cleanName);
-    // Check password
-    if (userData.passwordHash && userData.passwordHash !== pwHash) {
-      return res.status(401).json({ error: 'Неверный пароль' });
-    }
-    // If no password set yet (old account) вЂ” set it now
-    if (!userData.passwordHash) {
-      userData.passwordHash = pwHash;
-      users.set(cleanName, userData);
-      await saveUsers();
-    }
-    return res.json({
-      success: true,
-      user: {
-        username: cleanName,
-        nickname: userData.nickname || cleanName,
-        avatar: userData.avatar || null,
-        theme: userData.theme || 'dark',
-        friends: userData.friends || [],
-        friendRequests: userData.friendRequests || [],
-        groups: userData.groups || []
-      }
-    });
-  } else {
-    // Пользователь не существует
-    if (mode === 'login') {
-      // Режим входа — не создаём аккаунт
-      return res.status(401).json({ error: 'Пользователь не найден. Перейдите на вкладку Регистрация.' });
-    }
-    // Новая регистрация
-    const newUser = {
-      nickname:      cleanName,
-      passwordHash:  pwHash,
-      avatar:        null,
-      theme:         'dark',
-      friends:       [],
-      friendRequests:[],
-      groups:        [],
-      recoveryEmail: null,        // сохраняем только после подтверждения
-      emailVerified: false,
-    };
-    users.set(cleanName, newUser);
-    await saveUsers();
-
-    // Если указан email — отправляем код подтверждения
-    if (email) {
-      const code   = Math.floor(100000 + Math.random() * 900000).toString();
-      const expiry = Date.now() + 15 * 60 * 1000;
-      emailVerifyCodes.set(cleanName, { code, expiry, pendingEmail: email });
-      sendVerifyEmail(email, code).catch(e => console.warn('Ошибка отправки verify email при регистрации:', e.message));
-    }
-
-    return res.json({
-      success: true,
-      isNew: true,
-      needsEmailVerify: !!email,
-      user: {
-        username:      cleanName,
-        nickname:      cleanName,
-        avatar:        null,
-        theme:         'dark',
-        friends:       [],
-        friendRequests:[],
-        groups:        [],
-        recoveryEmail: null,
-      }
-    });
-  }
 });
 
 // Обновление профиля
@@ -7481,43 +7266,16 @@ app.post('/api/request-password-reset', async (req, res) => {
   if (!resetUserData.recoveryEmail) return res.json(generic);
 
   const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
-  const resetExpiry = Date.now() + 15 * 60 * 1000;
-  recoveryCodes.set(resetName, { code: resetCode, expiry: resetExpiry, email: resetUserData.recoveryEmail, attempts: 0 });
-
+  const recipient = resetUserData.recoveryEmail;
   try {
-    await sendRecoveryEmail(resetUserData.recoveryEmail, resetCode);
+    await sendRecoveryEmail(recipient, resetCode);
+    if (users.get(resetName)?.recoveryEmail === recipient) {
+      recoveryCodes.set(resetName, { code: resetCode, expiry: Date.now() + 15 * 60 * 1000, email: recipient, attempts: 0 });
+    }
   } catch (err) {
     console.warn('[password-reset] send failed:', err.message);
   }
   return res.json(generic);
-
-  if (!username || !users.has(username)) {
-    // Не раскрываем существование аккаунта
-    return res.json({ success: true, message: 'Если аккаунт существует, код отправлен на email' });
-  }
-  const userData = users.get(username);
-  if (!userData.recoveryEmail) {
-    return res.json({ success: false, error: 'Email не привязан к аккаунту. Добавь его в Настройки → Аккаунт.' });
-  }
-
-  // Генерируем 6-значный код
-  const code   = Math.floor(100000 + Math.random() * 900000).toString();
-  const expiry = Date.now() + 15 * 60 * 1000; // 15 минут
-
-  recoveryCodes.set(username, { code, expiry, email: userData.recoveryEmail });
-
-  try {
-    await sendRecoveryEmail(userData.recoveryEmail, code);
-    res.json({ success: true, message: 'Код отправлен на email' });
-  } catch (err) {
-    // Если email не настроен — всё равно продолжаем (код есть в консоли сервера)
-    const isDevMode = !process.env.GMAIL_USER && !process.env.RESEND_API_KEY;
-    if (isDevMode) {
-      res.json({ success: true, message: 'Код выведен в консоль сервера (email не настроен)' });
-    } else {
-      res.json({ success: false, error: 'Не удалось отправить email: ' + err.message });
-    }
-  }
 });
 
 // Подтвердить сброс пароля
@@ -7589,7 +7347,8 @@ app.post('/api/update-recovery-email', requireAuth, async (req, res) => {
   const username = req.user.username;
   if (!username || !users.has(username)) return res.status(404).json({ error: 'Пользователь не найден' });
   if (!email) {
-    // Удаление email — без подтверждения
+    emailVerifyCodes.delete(username);
+    recoveryCodes.delete(username);
     const userData = users.get(username);
     userData.recoveryEmail = null;
     userData.emailVerified = false;
@@ -7601,20 +7360,14 @@ app.post('/api/update-recovery-email', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Некорректный email' });
   }
 
-  const code   = Math.floor(100000 + Math.random() * 900000).toString();
-  const expiry = Date.now() + 15 * 60 * 1000;
-  emailVerifyCodes.set(username, { code, expiry, pendingEmail: email, attempts: 0 });
-
+  const code = Math.floor(100000 + Math.random() * 900000).toString();
   try {
     await sendVerifyEmail(email, code);
+    emailVerifyCodes.set(username, { code, expiry: Date.now() + 15 * 60 * 1000, pendingEmail: email, attempts: 0 });
     res.json({ success: true, needsVerify: true, message: 'Код отправлен на ' + email });
   } catch (err) {
-    const isDevMode = !process.env.GMAIL_USER && !process.env.BREVO_API_KEY;
-    if (isDevMode) {
-      res.json({ success: true, needsVerify: true, message: 'Dev: код в консоли сервера' });
-    } else {
-      res.status(500).json({ error: 'Не удалось отправить код: ' + err.message });
-    }
+    console.warn('Verify email send failed:', err.message);
+    res.status(503).json({ error: 'Не удалось отправить код. Попробуйте ещё раз позже.' });
   }
 });
 
